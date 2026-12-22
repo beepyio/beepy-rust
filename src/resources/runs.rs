@@ -10,8 +10,10 @@ use crate::client::Core;
 use crate::http::{Call, in_path};
 use crate::{Error, Run, RunEnd, RunStart, RunUpdate};
 
-/// Reports the progress of runs. [`Beepy::runs`](crate::Beepy::runs) gives it. Its methods take the ID of a run or its
-/// run key.
+/// Reports the progress of runs. [`Beepy::runs`](crate::Beepy::runs) gives it.
+///
+/// Its methods take the ID of a run or its run key. The run key works only when the API key reaches one channel; the ID
+/// that [`Runs::start`] returns always works.
 #[derive(Debug, Clone)]
 pub struct Runs {
     pub(crate) core: Arc<Core>,
