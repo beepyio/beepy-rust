@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::client::{Core, header_text};
 use crate::error::{REDIRECT, TIMEOUT};
 use crate::read::{self, Read};
-use crate::{ApiError, Ask, Error, NetworkError, Problem};
+use crate::{ApiError, Ask, Error, NetworkError, Problem, RawResponse};
 
 /// One call of the API, whatever the number of its tries.
 pub(crate) struct Call {
@@ -43,21 +43,25 @@ impl Call {
         };
         for (name, value) in filters {
             match value {
-                Value::Array(items) => items.iter().for_each(|item| self.add_to_query(&name, item)),
-                value => self.add_to_query(&name, &value),
+                Value::Array(items) => items.iter().for_each(|item| self.add_value_to_query(&name, item)),
+                value => self.add_value_to_query(&name, &value),
             }
         }
         Ok(self)
     }
 
-    fn add_to_query(&mut self, name: &str, value: &Value) {
+    fn add_value_to_query(&mut self, name: &str, value: &Value) {
+        match value {
+            Value::String(text) => self.add_to_query(name, text),
+            other => self.add_to_query(name, &other.to_string()),
+        }
+    }
+
+    pub(crate) fn add_to_query(&mut self, name: &str, text: &str) {
         self.path.push(if self.path.contains('?') { '&' } else { '?' });
         push_encoded(&mut self.path, name);
         self.path.push('=');
-        match value {
-            Value::String(text) => push_encoded(&mut self.path, text),
-            other => push_encoded(&mut self.path, &other.to_string()),
-        }
+        push_encoded(&mut self.path, text);
     }
 
     pub(crate) fn json(mut self, body: &impl Serialize) -> Result<Self, Error> {
@@ -119,6 +123,17 @@ impl Answer {
     /// the header only tells of an earlier try.
     pub(crate) fn is_replayed(&self, key_of_caller: Option<&str>) -> bool {
         key_of_caller.is_some() && self.header("idempotent-replayed") == Some("true")
+    }
+
+    /// The answer to a raw request. A body that is there must be JSON.
+    pub(crate) fn raw(&self) -> Result<RawResponse, Error> {
+        let json = match self.body.as_slice() {
+            [] => Value::Null,
+            body => serde_json::from_slice(body).map_err(|_| self.unusable())?,
+        };
+        let text = |value: &HeaderValue| String::from_utf8_lossy(value.as_bytes()).into_owned();
+        let headers = self.headers.iter().map(|(name, value)| (name.to_string(), text(value))).collect();
+        Ok(RawResponse { status: self.status.into(), headers, json })
     }
 
     /// The error for a 2xx that is not what the call returns.
@@ -244,6 +259,28 @@ pub(crate) fn in_path(before: &str, name: &str, id: &str, after: &str) -> Result
     Ok(path)
 }
 
+/// The method of a raw request, in capital letters.
+pub(crate) fn raw_method(method: &str) -> Result<Method, Error> {
+    Some(method)
+        .filter(|method| !method.is_empty() && method.bytes().all(|b| b.is_ascii_uppercase()))
+        .and_then(|method| Method::from_bytes(method.as_bytes()).ok())
+        .ok_or_else(|| Error::config("method: it must be capital letters, such as GET"))
+}
+
+/// The path of a raw request. It stands right behind the API address, so it must not be able to lead to another one.
+pub(crate) fn raw_path(path: &str) -> Result<&str, Error> {
+    let problem = if !path.starts_with("/v1/") {
+        "it must start with /v1/"
+    } else if !path.bytes().all(|b| b.is_ascii_graphic() && !b"?#\\".contains(&b)) {
+        "it must be visible ASCII without ?, # and \\; percent-encode an ID in it, and give the query in the request"
+    } else if path.split('/').any(|part| matches!(part.to_ascii_lowercase().replace("%2e", ".").as_str(), "." | "..")) {
+        "\".\" and \"..\" are steps in a path"
+    } else {
+        return Ok(path);
+    };
+    Err(Error::config(format!("path: {problem}")))
+}
+
 fn push_encoded(path: &mut String, text: &str) {
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
@@ -268,7 +305,7 @@ fn random_uuid() -> Option<String> {
 mod tests {
     use serde_json::json;
 
-    use super::{in_path, problem_in, random_uuid, whole_number};
+    use super::{in_path, problem_in, random_uuid, raw_method, raw_path, whole_number};
 
     #[test]
     fn a_whole_number_is_digits_only() {
@@ -288,6 +325,50 @@ mod tests {
             assert!(in_path("/v1/runs/", "run", id, "").is_err(), "{id}");
         }
         assert_eq!(in_path("/", "run", "...", "").unwrap(), "/...");
+    }
+
+    #[test]
+    fn a_raw_path_cannot_leave_the_api() {
+        for path in ["/v1/key", "/v1/", "/v1/runs/a%2Fb%3Ac/..x/...", "/v1/a//b", "/v1/a%2ex", "/v1/%252e%252e/a"] {
+            assert_eq!(raw_path(path).unwrap(), path);
+        }
+        for path in [
+            "",
+            "/",
+            "/v1",
+            "/v2/key",
+            "/V1/key",
+            "v1/key",
+            "//v1/key",
+            "@example.com/v1/",
+            ".example.com/v1/",
+            ":80/v1/",
+            "/v1/..",
+            "/v1/../key",
+            "/v1/./key",
+            "/v1/a/%2e",
+            "/v1/%2E%2e/key",
+            "/v1/.%2E/key",
+            "/v1/a?b",
+            "/v1/a#b",
+            "/v1/..\\key",
+            "/v1/a b",
+            "/v1/a\tb",
+            "/v1/a\r\nx: y",
+            "/v1/\u{e9}",
+            "/v1/\u{0}",
+            " /v1/key",
+        ] {
+            assert!(raw_path(path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_raw_method_is_capital_letters() {
+        assert_eq!(raw_method("PATCH").unwrap(), "PATCH");
+        for method in ["", "get", "Get", "GET ", "GET /", "M-SEARCH", "GET1", "G\nET", "\u{c9}"] {
+            assert!(raw_method(method).is_err(), "{method}");
+        }
     }
 
     #[test]

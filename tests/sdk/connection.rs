@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use beepy::{AskCreate, Beepy, BeepyBuilder, Error, PostCreate, WaitOptions};
+use beepy::{AskCreate, Beepy, BeepyBuilder, Error, PostCreate, RawRequest, RunEnd, RunResult, WaitOptions};
 
 use crate::support::{KEY, Server, network_reason, ok, without_waiting};
 
@@ -167,5 +167,7 @@ fn every_call_can_move_between_threads() {
     let beepy = Beepy::new(KEY).unwrap();
     can_move(beepy.key().revoke());
     can_move(beepy.posts().create(PostCreate::new("x")));
+    can_move(beepy.runs().end("r", RunEnd::new(RunResult::Succeeded)));
+    can_move(beepy.request("GET", "/v1/key", RawRequest::new()));
     can_move(beepy.asks().create_and_wait(AskCreate::new("x", []), WaitOptions::new()));
 }

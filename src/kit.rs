@@ -7,8 +7,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::BeepyBuilder;
+use crate::read;
 use crate::time::Clock;
+use crate::{Ask, BeepyBuilder, WaitEnd, WaitResult};
 
 /// A sleep and a clock that need no real time.
 pub trait Time: Send + Sync {
@@ -22,6 +23,18 @@ pub trait Time: Send + Sync {
 pub fn with_time(mut builder: BeepyBuilder, time: Arc<dyn Time>) -> BeepyBuilder {
     builder.clock = Clock::Kit(time);
     builder
+}
+
+/// Reads an ask as the answer of a call is read.
+#[must_use]
+pub fn ask(json: &[u8]) -> Option<Ask> {
+    read::object(json)
+}
+
+/// The result of a wait that ended with this ask.
+#[must_use]
+pub fn wait_result(ask: Ask, end: WaitEnd) -> WaitResult {
+    WaitResult { ask, end, replayed: false }
 }
 
 /// Lets the client trust one more certificate authority, given as DER.

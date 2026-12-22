@@ -285,6 +285,29 @@ readable!(Ask {
     retry_after_s,
 } extra replayed);
 
+impl Ask {
+    /// Whether the ask is answered with the option `approve` of the question `confirm`, and with nothing else.
+    ///
+    /// It is false for everything else: still pending, expired, canceled, another option, a second option, a text. The
+    /// answer of a stand-in and the made-up answer to a test key count too; `answered_as` and `source` of the answer
+    /// tell them apart.
+    #[must_use]
+    pub fn approved(&self) -> bool {
+        self.approved_with("confirm", "approve")
+    }
+
+    /// As [`Ask::approved`], with a question and an option of your own.
+    #[must_use]
+    pub fn approved_with(&self, question: &str, option: &str) -> bool {
+        self.status == AskStatus::Answered
+            && self
+                .answer
+                .as_ref()
+                .and_then(|answer| answer.answers.get(question)?.options.as_deref())
+                .is_some_and(|chosen| matches!(chosen, [only] if only == option))
+    }
+}
+
 /// A question of an ask.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -480,6 +503,21 @@ pub struct WaitResult {
     /// SDK had to try again, that earlier call may be this one.
     #[serde(skip)]
     pub replayed: bool,
+}
+
+impl WaitResult {
+    /// Whether the wait ended with the option `approve` of the question `confirm`, and with nothing else, as
+    /// [`Ask::approved`] says.
+    #[must_use]
+    pub fn approved(&self) -> bool {
+        self.approved_with("confirm", "approve")
+    }
+
+    /// As [`WaitResult::approved`], with a question and an option of your own.
+    #[must_use]
+    pub fn approved_with(&self, question: &str, option: &str) -> bool {
+        self.end == WaitEnd::Answered && self.ask.approved_with(question, option)
+    }
 }
 
 /// A run: a job that reports its progress.
@@ -787,3 +825,15 @@ pub struct Page<T> {
 }
 
 readable!(Page<T> { data, next_cursor } extra);
+
+/// The answer to [`Beepy::request`](crate::Beepy::request).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct RawResponse {
+    /// The HTTP status.
+    pub status: i64,
+    /// The headers, their names in small letters. A name may be there more than once.
+    pub headers: Vec<(String, String)>,
+    /// The body. Null when there is none.
+    pub json: Value,
+}

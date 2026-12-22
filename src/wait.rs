@@ -14,7 +14,7 @@ use crate::{Ask, AskStatus, Error, WaitEnd, WaitOptions, WaitResult};
 
 const DEFAULT_WAIT_TIMEOUT: Duration = Duration::from_mins(10);
 /// The time limit of one wait call, which the API holds open for a while.
-const WAIT_CALL_TIMEOUT: Duration = Duration::from_secs(35);
+pub(crate) const WAIT_CALL_TIMEOUT: Duration = Duration::from_secs(35);
 /// The time limit of the one read after the deadline, so that a wait does not end long after its limit.
 const LAST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// When the API does not say how long.
@@ -52,7 +52,7 @@ impl Core {
     }
 
     /// One wait call, never tried again by itself.
-    async fn wait_once(&self, ask_id: &str, limit: Duration) -> Result<Ask, Error> {
+    pub(crate) async fn wait_once(&self, ask_id: &str, limit: Duration) -> Result<Ask, Error> {
         let answer = self.send(Call::new(Method::GET, ask_path(ask_id, "/wait")?).once_within(limit)).await?;
         let retry_after_s = answer.retry_after_s().filter(|&seconds| seconds > 0);
         let mut ask = answer.ask(ask_id)?;

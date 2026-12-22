@@ -7,8 +7,8 @@ use reqwest::Method;
 
 use crate::client::Core;
 use crate::http::{Answer, Call};
-use crate::wait::{ask_path, ended, wait_limit};
-use crate::{Ask, AskCreate, AskStatus, Error, WaitOptions, WaitResult};
+use crate::wait::{WAIT_CALL_TIMEOUT, ask_path, ended, wait_limit};
+use crate::{Ask, AskCreate, AskListParams, AskStatus, Error, Page, WaitOptions, WaitResult};
 
 /// Sends asks and reads their answers. [`Beepy::asks`](crate::Beepy::asks) gives it.
 #[derive(Debug, Clone)]
@@ -41,6 +41,14 @@ impl Asks {
         self.core.send(Call::new(Method::GET, ask_path(ask_id, "")?)).await?.ask(ask_id)
     }
 
+    /// Reads one page of asks.
+    ///
+    /// # Errors
+    /// [`Error::Api`] or [`Error::Network`].
+    pub async fn list(&self, params: AskListParams) -> Result<Page<Ask>, Error> {
+        self.core.send(Call::new(Method::GET, "/v1/asks").query(&params)?).await?.object()
+    }
+
     /// Takes an ask back before it is answered.
     ///
     /// # Errors
@@ -48,6 +56,16 @@ impl Asks {
     /// already answered, the problem in the [`Error::Api`] holds it.
     pub async fn cancel(&self, ask_id: &str) -> Result<Ask, Error> {
         self.core.send(Call::new(Method::DELETE, ask_path(ask_id, "")?)).await?.ask(ask_id)
+    }
+
+    /// Makes one wait call: it returns when the ask is no longer pending, or after a short time as it is then, with the
+    /// seconds to wait before the next call in `retry_after_s`. It is never tried again by itself.
+    /// [`Asks::wait_for_answer`] does the whole wait.
+    ///
+    /// # Errors
+    /// [`Error::Config`] for an ID that is empty, `.` or `..`, [`Error::Api`] or [`Error::Network`].
+    pub async fn wait(&self, ask_id: &str) -> Result<Ask, Error> {
+        self.core.wait_once(ask_id, WAIT_CALL_TIMEOUT).await
     }
 
     /// Waits until an ask is answered, expired or canceled, or until the time limit of the wait passes; then `end` is

@@ -5,7 +5,9 @@
 
 use std::time::Duration;
 
-use beepy::{AskCreate, AskStatus, Beepy, PostCreate, WaitEnd, WaitOptions};
+use beepy::{
+    AskCreate, AskStatus, Beepy, PostCreate, RawRequest, RunEnd, RunResult, RunStart, RunUpdate, WaitEnd, WaitOptions,
+};
 use serde_json::{Map, Value, json};
 
 use crate::support::{KEY, Server, answer, api_error, ok, without_waiting};
@@ -32,10 +34,12 @@ async fn a_call_that_returns_nothing_takes_only_its_own_status() {
         }
         if code == 202 {
             beepy.runs().heartbeat("r").await.unwrap();
+            beepy.runs().update("r", RunUpdate::new()).await.unwrap();
         } else {
             assert_eq!(api_error(beepy.runs().heartbeat("r").await), wrong);
+            assert_eq!(api_error(beepy.runs().update("r", RunUpdate::new()).await), wrong);
         }
-        assert_eq!(server.heard().len(), 3, "{status}"); // each is final
+        assert_eq!(server.heard().len(), 4, "{status}"); // each is final
     }
 }
 
@@ -47,8 +51,9 @@ async fn the_answer_of_another_ask_never_counts() {
         let beepy = client_of(&server);
         assert_eq!(api_error(beepy.asks().get("a").await), not_it);
         assert_eq!(api_error(beepy.asks().cancel("a").await), not_it);
+        assert_eq!(api_error(beepy.asks().wait("a").await), not_it);
         assert_eq!(api_error(beepy.asks().wait_for_answer("a", WaitOptions::new()).await), not_it);
-        assert_eq!(server.heard().len(), 3, "{id}"); // each is final
+        assert_eq!(server.heard().len(), 4, "{id}"); // each is final
     }
 
     let pending = answer("201 Created", "", r#"{"id":"a","status":"pending"}"#);
@@ -106,6 +111,53 @@ async fn only_a_key_of_the_caller_tells_of_an_earlier_call() {
     let ask = ask.idempotency_key("k");
     assert!(beepy.asks().create(ask.clone()).await.unwrap().replayed);
     assert!(beepy.asks().create_and_wait(ask, WaitOptions::new()).await.unwrap().replayed);
+}
+
+#[tokio::test]
+async fn a_run_tells_of_an_earlier_one() {
+    let replayed = "idempotent-replayed: true\r\n";
+    let (run, end) = (RunStart::new("r", "x"), RunEnd::new(RunResult::Succeeded));
+    for (status, headers, own_key, started, ended) in [
+        ("200 OK", "", false, true, false), // the run was there already
+        ("200 OK", replayed, false, true, false),
+        ("200 OK", replayed, true, true, true),
+        ("201 Created", replayed, false, false, false),
+        ("201 Created", replayed, true, true, true),
+        ("201 Created", "", true, false, false),
+    ] {
+        let server = Server::start(answer(status, headers, r#"{"id":"r"}"#), Duration::ZERO).await;
+        let beepy = client_of(&server);
+        let (mut run, mut end) = (run.clone(), end.clone());
+        if own_key {
+            (run, end) = (run.idempotency_key("k"), end.idempotency_key("k"));
+        }
+        assert_eq!(beepy.runs().start(run).await.unwrap().replayed, started, "{status} {headers} {own_key}");
+        assert_eq!(beepy.runs().end("r", end).await.unwrap().replayed, ended, "{status} {headers} {own_key}");
+    }
+}
+
+#[tokio::test]
+async fn a_raw_request_sends_what_it_is_given() {
+    let twice = "set-other: a\r\nset-other: b\r\n";
+    let server = Server::start(answer("200 OK", twice, "[1]"), Duration::ZERO).await;
+    let query = [("tag", "a&b=c"), ("tag", "\u{e9} +"), ("limit", "2")];
+    let request = RawRequest::new().query(query).json(json!({"a": null}));
+    let response = client_of(&server).request("PUT", "/v1/a%2Fb", request).await.unwrap();
+    assert_eq!((response.status, response.json), (200, json!([1])));
+    let others: Vec<_> =
+        response.headers.iter().filter(|(name, _)| name == "set-other").map(|h| h.1.as_str()).collect();
+    assert_eq!(others, ["a", "b"]);
+    let heard = server.heard();
+    assert!(heard[0].starts_with("PUT /v1/a%2Fb?tag=a%26b%3Dc&tag=%C3%A9%20%2B&limit=2 HTTP/1.1\r\n"), "{}", heard[0]);
+    assert!(heard[0].ends_with("\r\n\r\n{\"a\":null}") && !heard[0].contains("idempotency-key"), "{}", heard[0]);
+}
+
+#[tokio::test]
+async fn a_raw_answer_without_a_body_has_no_json() {
+    let server = Server::start(answer("204 No Content", "", ""), Duration::ZERO).await;
+    let response = client_of(&server).request("DELETE", "/v1/posts/p", RawRequest::new()).await.unwrap();
+    assert_eq!((response.status, response.json), (204, Value::Null));
+    assert!(server.heard()[0].ends_with("\r\n\r\n") && !server.heard()[0].contains("content-type"));
 }
 
 #[tokio::test]

@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{AnswerValue, AskQuestion, BodyType, ChannelType, PostStatus, Priority, Tone};
+use crate::{AnswerValue, AskQuestion, AskStatus, BodyType, ChannelType, PostStatus, Priority, RunResult, Tone};
 
 /// Writes a request type: its fields, `new` with the required ones, and a setter for each optional one, all with the
 /// same comment. What stands in brackets is the argument of `new` or of the setter, and how it becomes the field.
@@ -184,6 +184,71 @@ request! {
 }
 
 request! {
+    /// A new run.
+    RunStart {
+        /// Your own ID of the run, such as `backup:2026-12-22`.
+        run_key: String [impl Into<String>, Into::into],
+        /// The title.
+        title: String [impl Into<String>, Into::into],
+    } optional {
+        /// The channel it goes to; needed when the key can reach several channels.
+        channel_id: String [impl Into<String>, Into::into],
+        /// The text under the title.
+        text: String [impl Into<String>, Into::into],
+        /// The main link, https only.
+        url: String [impl Into<String>, Into::into],
+        /// How loud it is.
+        priority: Priority [Priority, Into::into],
+        /// How many steps there are.
+        step_count: i64 [i64, Into::into],
+        /// What the first step is called.
+        step_label: String [impl Into<String>, Into::into],
+    } own {
+        #[serde(skip)]
+        idempotency_key: String,
+    }
+}
+
+request! {
+    /// The progress of a run.
+    RunUpdate {
+    } optional {
+        /// The step it is at.
+        step_index: i64 [i64, Into::into],
+        /// How many steps there are.
+        step_count: i64 [i64, Into::into],
+        /// What the step is called.
+        step_label: String [impl Into<String>, Into::into],
+        /// The text under the title.
+        text: String [impl Into<String>, Into::into],
+        /// From 0 to 100.
+        progress: i64 [i64, Into::into],
+    }
+}
+
+request! {
+    /// The end of a run.
+    RunEnd {
+        /// How it ended.
+        result: RunResult [RunResult, Into::into],
+    } optional {
+        /// The text of its end.
+        text: String [impl Into<String>, Into::into],
+        /// The main link, https only.
+        url: String [impl Into<String>, Into::into],
+        /// A text, or a value that is sent as JSON.
+        body: Value [impl Into<Value>, Into::into],
+        /// What the body is. Left out, the API works it out from the body.
+        body_type: BodyType [BodyType, Into::into],
+        /// The language of the code, only with [`BodyType::Code`].
+        language: String [impl Into<String>, Into::into],
+    } own {
+        #[serde(skip)]
+        idempotency_key: String,
+    }
+}
+
+request! {
     /// The filters of [`Posts::list`](crate::resources::Posts::list).
     PostListParams {
     } optional {
@@ -207,6 +272,24 @@ request! {
 }
 
 request! {
+    /// The filters of [`Asks::list`](crate::resources::Asks::list).
+    AskListParams {
+    } optional {
+        /// Only asks with this ID of your own.
+        #[serde(rename = "ref")]
+        ref_: String [impl Into<String>, Into::into],
+        /// Only asks with this status.
+        status: AskStatus [AskStatus, Into::into],
+        /// Only asks of this channel.
+        channel_id: String [impl Into<String>, Into::into],
+        /// How many on a page.
+        limit: i64 [i64, Into::into],
+        /// The `next_cursor` of the page before.
+        cursor: String [impl Into<String>, Into::into],
+    }
+}
+
+request! {
     /// The filters of [`Channels::list`](crate::resources::Channels::list).
     ChannelListParams {
     } optional {
@@ -220,7 +303,49 @@ request! {
     }
 }
 
-takes_idempotency_key!(PostCreate, AskCreate);
+takes_idempotency_key!(PostCreate, AskCreate, RunStart, RunEnd);
+
+/// What [`Beepy::request`](crate::Beepy::request) sends besides the method and the path.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct RawRequest {
+    /// The query, not encoded. A name may be there more than once.
+    pub query: Vec<(String, String)>,
+    /// The body. Null means none.
+    pub json: Value,
+    /// Sent as it is. Without it no key is sent, and only a `GET` or `DELETE` is tried again.
+    pub idempotency_key: Option<String>,
+}
+
+impl RawRequest {
+    /// A request without a query, a body and an idempotency key.
+    #[must_use]
+    #[allow(clippy::new_without_default)] // `new` is the one way to make it, as for the other requests
+    pub fn new() -> Self {
+        Self { query: Vec::new(), json: Value::Null, idempotency_key: None }
+    }
+
+    /// Sets the query, not encoded. A name may be there more than once.
+    #[must_use]
+    pub fn query(mut self, query: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Self {
+        self.query = query.into_iter().map(|(name, value)| (name.into(), value.into())).collect();
+        self
+    }
+
+    /// Sets the body. Null means none.
+    #[must_use]
+    pub fn json(mut self, json: impl Into<Value>) -> Self {
+        self.json = json.into();
+        self
+    }
+
+    /// Sets the idempotency key. With it, any method is tried again when another try can help.
+    #[must_use]
+    pub fn idempotency_key(mut self, key: impl Into<String>) -> Self {
+        self.idempotency_key = Some(key.into());
+        self
+    }
+}
 
 /// The options of a whole wait for an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]

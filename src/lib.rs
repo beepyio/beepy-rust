@@ -34,10 +34,13 @@ mod wait;
 
 pub use client::{Beepy, BeepyBuilder};
 pub use error::{ApiError, ConfigError, Error, NetworkError, WebhookError};
-pub use lists::{AskStatus, BodyType, ChannelType, KeyMode, PostStatus, Priority, RunStatus, Tone, WaitEnd};
+pub use lists::{AskStatus, BodyType, ChannelType, KeyMode, PostStatus, Priority, RunResult, RunStatus, Tone, WaitEnd};
 pub use models::{
     AnswerValue, Ask, AskAnswer, AskEscalation, AskOption, AskQuestion, BodySummary, Channel, FieldError, IgnoredTag,
     KeyApp, KeyChannel, KeyInfo, KeyMaker, KeyReachedChannel, KeyWorkspace, Page, Pause, PersonName, Post, PostLink,
-    PostWriteResult, Problem, Run, Sender, UsageLine, WaitResult,
+    PostWriteResult, Problem, RawResponse, Run, Sender, UsageLine, WaitResult,
 };
-pub use params::{AskCreate, ChannelListParams, PostCreate, PostLinkInput, PostListParams, TestOutcome, WaitOptions};
+pub use params::{
+    AskCreate, AskListParams, ChannelListParams, PostCreate, PostLinkInput, PostListParams, RawRequest, RunEnd,
+    RunStart, RunUpdate, TestOutcome, WaitOptions,
+};

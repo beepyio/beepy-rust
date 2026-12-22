@@ -6,12 +6,13 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::Url;
 use reqwest::header::HeaderValue;
+use reqwest::{Method, Url};
 
-use crate::Error;
+use crate::http::{Call, raw_method, raw_path};
 use crate::resources::{Asks, Channels, Key, Posts, Runs};
 use crate::time::Clock;
+use crate::{Error, RawRequest, RawResponse};
 
 const DEFAULT_BASE_URL: &str = "https://api.beepy.io";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -113,6 +114,33 @@ impl Beepy {
     #[must_use]
     pub fn channels(&self) -> Channels {
         Channels { core: Arc::clone(&self.core) }
+    }
+
+    /// Calls an operation of the API that has no method here, with the same API key, errors and retries.
+    ///
+    /// The method is written in capital letters. The path starts with `/v1/` and is sent as it is, so percent-encode an
+    /// ID in it; the query goes into the request. A `GET` or `DELETE` is tried again when another try can help, any
+    /// other method only when the request has an idempotency key.
+    ///
+    /// # Errors
+    /// [`Error::Config`] for a method or a path that is not valid, or an idempotency key that a header cannot carry,
+    /// [`Error::Api`] or [`Error::Network`].
+    pub async fn request(&self, method: &str, path: &str, request: RawRequest) -> Result<RawResponse, Error> {
+        let method = raw_method(method)?;
+        let has_no_key = request.idempotency_key.is_none();
+        let once = has_no_key && !matches!(method, Method::GET | Method::DELETE);
+        let mut call = Call::new(method, raw_path(path)?);
+        for (name, value) in &request.query {
+            call.add_to_query(name, value);
+        }
+        if !request.json.is_null() {
+            call = call.json(&request.json)?;
+        }
+        if !has_no_key {
+            call = call.idempotent(request.idempotency_key.as_deref())?;
+        }
+        call.once = once;
+        self.core.send(call).await?.raw()
     }
 }
 

@@ -127,6 +127,18 @@ open_list! {
 }
 
 open_list! {
+    /// How a run ended.
+    RunResult {
+        /// `succeeded`
+        Succeeded = "succeeded",
+        /// `failed`
+        Failed = "failed",
+        /// `cancelled`
+        Cancelled = "cancelled",
+    }
+}
+
+open_list! {
     /// What the body of a post or an ask is.
     BodyType {
         /// `text`

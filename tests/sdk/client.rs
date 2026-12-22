@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use beepy::{AskCreate, Beepy, Error, PostCreate, WaitOptions};
+use beepy::{AskCreate, Beepy, Error, PostCreate, RawRequest, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions};
 
 use crate::support::{KEY, Server, is_child_with, ok};
 
@@ -83,14 +83,22 @@ async fn a_wrong_argument_sends_nothing() {
         config_error(beepy.asks().get(id).await);
         config_error(beepy.asks().cancel(id).await);
         config_error(beepy.asks().wait_for_answer(id, WaitOptions::new()).await);
+        config_error(beepy.asks().wait(id).await);
         config_error(beepy.runs().get(id).await);
+        config_error(beepy.runs().update(id, RunUpdate::new()).await);
+        config_error(beepy.runs().end(id, RunEnd::new(RunResult::Succeeded)).await);
         config_error(beepy.runs().heartbeat(id).await);
         config_error(beepy.channels().get(id).await);
     }
     for key in ["", " ", "a\nb", "a\u{7f}"] {
         config_error(beepy.posts().create(PostCreate::new("x").idempotency_key(key)).await);
         config_error(beepy.asks().create(AskCreate::new("x", []).idempotency_key(key)).await);
+        config_error(beepy.runs().start(RunStart::new("r", "x").idempotency_key(key)).await);
+        config_error(beepy.runs().end("r", RunEnd::new(RunResult::Failed).idempotency_key(key)).await);
+        config_error(beepy.request("POST", "/v1/posts", RawRequest::new().idempotency_key(key)).await);
     }
+    config_error(beepy.request("get", "/v1/key", RawRequest::new()).await);
+    config_error(beepy.request("GET", "/v1/../key", RawRequest::new()).await);
     assert_eq!(server.heard(), Vec::<String>::new());
 }
 
