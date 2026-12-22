@@ -57,7 +57,7 @@ You need Rust 1.96 or newer and the **Beepy mobile app** on your phone. The SDK 
 
 ## API key
 
-Make a key in the [web dashboard](https://app.beepy.io), in the channel's settings under **Credentials**. Keep it in the environment variable `BEEPY_API_KEY`, never in code.
+Make a key in the [web dashboard](https://app.beepy.io), in the channel's settings under **Credentials**. Keep it in the environment variable `BEEPY_API_KEY`, never in code. To send an ask and wait for its answer, the key needs the permissions `asks:write` and `own:read`.
 
 ```rust
 use beepy::{AskCreate, AskOption, AskQuestion, Beepy, PostCreate, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions, Webhook, WebhookHeaders};
@@ -86,11 +86,11 @@ let result = beepy.asks().create_and_wait(ask, WaitOptions::new().timeout(Durati
 if result.approved() { /* deploy */ }
 ```
 
-`approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false.
+`approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `answered_as` and `source` in the answer when they must not.
 
 ## Report a run
 
-Report a job's progress, from start to end.
+Report a job's progress, from start to end. Use the run's ID, as here: a key for several channels cannot use the `run_key` in its place.
 
 ```rust
 let run = beepy.runs().start(RunStart::new("backup:2026-12-22", "Nightly backup").step_count(3)).await?;
@@ -100,7 +100,7 @@ beepy.runs().end(&run.id, RunEnd::new(RunResult::Succeeded)).await?;
 
 ## Check a webhook signature
 
-Beepy signs every webhook event. Check the raw body before you parse it.
+Beepy signs every webhook event. Check the raw body before you parse it. An event can arrive more than once: skip a `webhook-id` you have already handled.
 
 ```rust
 let event = Webhook::new(&secret)?.verify(&raw_body, &WebhookHeaders { id, timestamp, signature })?;
@@ -108,7 +108,7 @@ let event = Webhook::new(&secret)?.verify(&raw_body, &WebhookHeaders { id, times
 
 ## Errors and retries
 
-Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once.
+Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once. When no answer came, the error is `beepy::Error::Network`.
 
 ```rust
 match beepy.posts().create(PostCreate::new("Deploy finished")).await {
