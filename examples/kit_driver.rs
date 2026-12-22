@@ -11,9 +11,10 @@ use std::time::Duration;
 
 use beepy::kit::{self, Time};
 use beepy::{
-    AnswerValue, Ask, AskCreate, AskOption, AskQuestion, Beepy, BodyType, Channel, ChannelListParams, ChannelType,
-    Error, KeyInfo, Page, Post, PostCreate, PostLinkInput, PostListParams, PostStatus, PostWriteResult, Priority, Run,
-    TestOutcome, Tone, WaitOptions, WaitResult,
+    AnswerValue, Ask, AskCreate, AskListParams, AskOption, AskQuestion, AskStatus, Beepy, BodyType, Channel,
+    ChannelListParams, ChannelType, Error, KeyInfo, Page, Post, PostCreate, PostLinkInput, PostListParams, PostStatus,
+    PostWriteResult, Priority, RawRequest, RawResponse, Run, RunEnd, RunResult, RunStart, RunUpdate, TestOutcome, Tone,
+    WaitEnd, WaitOptions, WaitResult,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -31,13 +32,20 @@ const OPS: &[&str] = &[
     "posts.retract",
     "asks.create",
     "asks.get",
+    "asks.list",
     "asks.cancel",
+    "asks.wait",
     "asks.wait_for_answer",
     "asks.create_and_wait",
+    "runs.start",
     "runs.get",
+    "runs.update",
     "runs.heartbeat",
+    "runs.end",
     "channels.list",
     "channels.get",
+    "request",
+    "approved",
 ];
 
 /// One line for each op, so that this compiles only if the names exist.
@@ -52,15 +60,22 @@ async fn call(client: &Beepy, op: &str, args: &mut Args) -> Result<Written, Fail
         "posts.retract" => client.posts().retract(&args.text("post_id")?).await?.into(),
         "asks.create" => client.asks().create(ask_create(args)?).await?.into(),
         "asks.get" => client.asks().get(&args.text("ask_id")?).await?.into(),
+        "asks.list" => client.asks().list(ask_list(args)?).await?.into(),
+        "asks.wait" => client.asks().wait(&args.text("ask_id")?).await?.into(),
         "asks.cancel" => client.asks().cancel(&args.text("ask_id")?).await?.into(),
         "asks.wait_for_answer" => {
             client.asks().wait_for_answer(&args.text("ask_id")?, wait_options(args)?).await?.into()
         }
         "asks.create_and_wait" => client.asks().create_and_wait(ask_create(args)?, wait_options(args)?).await?.into(),
+        "runs.start" => client.runs().start(run_start(args)?).await?.into(),
+        "runs.update" => client.runs().update(&args.text("run")?, run_update(args)?).await?.into(),
+        "runs.end" => client.runs().end(&args.text("run")?, run_end(args)?).await?.into(),
         "runs.get" => client.runs().get(&args.text("run")?).await?.into(),
         "runs.heartbeat" => client.runs().heartbeat(&args.text("run")?).await?.into(),
         "channels.list" => client.channels().list(channel_list(args)?).await?.into(),
         "channels.get" => client.channels().get(&args.text("channel_id")?).await?.into(),
+        "request" => client.request(&args.text("method")?, &args.text("path")?, raw_request(args)?).await?.into(),
+        "approved" => approved(args)?.into(),
         _ => return Err(fault(format!("there is no op {op}"))),
     })
 }
@@ -240,6 +255,107 @@ fn ask_create(args: &mut Args) -> Result<AskCreate, Failure> {
     Ok(ask)
 }
 
+fn ask_list(args: &mut Args) -> Result<AskListParams, Failure> {
+    let mut params = AskListParams::new();
+    for (name, value) in query(args)? {
+        params = match name.as_str() {
+            "ref" => params.ref_(text(value)?),
+            "status" => params.status(AskStatus::from(text(value)?.as_str())),
+            "channel_id" => params.channel_id(text(value)?),
+            "limit" => params.limit(number(&value)?),
+            "cursor" => params.cursor(text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    Ok(params)
+}
+
+fn run_start(args: &mut Args) -> Result<RunStart, Failure> {
+    let mut body = Args::of(args.take("body")?)?;
+    let mut run = RunStart::new(body.text("run_key")?, body.text("title")?);
+    for (name, value) in body.0 {
+        run = match name.as_str() {
+            "channel_id" => run.channel_id(text(value)?),
+            "text" => run.text(text(value)?),
+            "url" => run.url(text(value)?),
+            "priority" => run.priority(Priority::from(text(value)?.as_str())),
+            "step_count" => run.step_count(number(&value)?),
+            "step_label" => run.step_label(text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    if let Some(key) = args.0.remove("idempotency_key") {
+        run = run.idempotency_key(text(key)?);
+    }
+    Ok(run)
+}
+
+fn run_update(args: &mut Args) -> Result<RunUpdate, Failure> {
+    let mut update = RunUpdate::new();
+    for (name, value) in Args::of(args.take("body")?)?.0 {
+        update = match name.as_str() {
+            "step_index" => update.step_index(number(&value)?),
+            "step_count" => update.step_count(number(&value)?),
+            "step_label" => update.step_label(text(value)?),
+            "text" => update.text(text(value)?),
+            "progress" => update.progress(number(&value)?),
+            _ => return unknown(&name),
+        };
+    }
+    Ok(update)
+}
+
+fn run_end(args: &mut Args) -> Result<RunEnd, Failure> {
+    let mut body = Args::of(args.take("body")?)?;
+    let mut end = RunEnd::new(RunResult::from(body.text("result")?.as_str()));
+    for (name, value) in body.0 {
+        end = match name.as_str() {
+            "text" => end.text(text(value)?),
+            "url" => end.url(text(value)?),
+            "body" => end.body(value),
+            "body_type" => end.body_type(BodyType::from(text(value)?.as_str())),
+            "language" => end.language(text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    if let Some(key) = args.0.remove("idempotency_key") {
+        end = end.idempotency_key(text(key)?);
+    }
+    Ok(end)
+}
+
+fn raw_request(args: &mut Args) -> Result<RawRequest, Failure> {
+    let as_text = |value| match value {
+        Value::String(text) => text,
+        other => other.to_string(),
+    };
+    let mut request = RawRequest::new().query(query(args)?.into_iter().map(|(name, value)| (name, as_text(value))));
+    if let Some(json) = args.0.remove("json") {
+        request = request.json(json);
+    }
+    if let Some(key) = args.0.remove("idempotency_key") {
+        request = request.idempotency_key(text(key)?);
+    }
+    Ok(request)
+}
+
+/// Calls the method of the ask, or of the result of a wait.
+fn approved(args: &mut Args) -> Result<bool, Failure> {
+    let read = |ask: &Value| kit::ask(ask.to_string().as_bytes()).ok_or_else(|| fault("the ask cannot be read"));
+    let with = match (args.0.remove("question"), args.0.remove("option")) {
+        (Some(question), Some(option)) => Some((text(question)?, text(option)?)),
+        (None, None) => None,
+        _ => return Err(fault("question and option come together")),
+    };
+    if let Some(ask) = args.0.remove("ask") {
+        let ask = read(&ask)?;
+        return Ok(with.map_or_else(|| ask.approved(), |(question, option)| ask.approved_with(&question, &option)));
+    }
+    let mut result = Args::of(args.take("result")?)?;
+    let result = kit::wait_result(read(&result.take("ask")?)?, WaitEnd::from(result.text("end")?.as_str()));
+    Ok(with.map_or_else(|| result.approved(), |(question, option)| result.approved_with(&question, &option)))
+}
+
 fn question(question: Value) -> Result<AskQuestion, Failure> {
     let mut fields = Args::of(question)?;
     let mut question = AskQuestion::new(fields.text("key")?);
@@ -318,6 +434,20 @@ fn written(object: &impl Serialize, replayed: Option<bool>, extra: &Object) -> W
 impl From<()> for Written {
     fn from((): ()) -> Self {
         written(&Value::Null, None, &Object::new())
+    }
+}
+
+impl From<bool> for Written {
+    fn from(yes: bool) -> Self {
+        written(&yes, None, &Object::new())
+    }
+}
+
+impl From<RawResponse> for Written {
+    fn from(response: RawResponse) -> Self {
+        let headers: Object = response.headers.into_iter().map(|(name, value)| (name, json!(value))).collect();
+        let result = json!({"status": response.status, "headers": headers, "json": response.json});
+        written(&result, None, &Object::new())
     }
 }
 
