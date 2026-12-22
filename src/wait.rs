@@ -15,6 +15,8 @@ use crate::{Ask, AskStatus, Error, WaitEnd, WaitOptions, WaitResult};
 const DEFAULT_WAIT_TIMEOUT: Duration = Duration::from_mins(10);
 /// The time limit of one wait call, which the API holds open for a while.
 const WAIT_CALL_TIMEOUT: Duration = Duration::from_secs(35);
+/// The time limit of the one read after the deadline, so that a wait does not end long after its limit.
+const LAST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// When the API does not say how long.
 const PAUSE_WHEN_PENDING: Duration = Duration::from_secs(1);
 const PAUSE_WHEN_BUSY: Duration = Duration::from_secs(5);
@@ -45,15 +47,15 @@ impl Core {
                 self.clock.sleep(pause).await;
             }
         }
-        let ask: Ask = self.send(Call::new(Method::GET, ask_path(ask_id, "")?)).await?.object()?;
-        Ok(ended(ask))
+        let last = Call::new(Method::GET, ask_path(ask_id, "")?).once_within(self.timeout.min(LAST_READ_TIMEOUT));
+        self.send(last).await?.ask(ask_id).map(ended)
     }
 
     /// One wait call, never tried again by itself.
     async fn wait_once(&self, ask_id: &str, limit: Duration) -> Result<Ask, Error> {
         let answer = self.send(Call::new(Method::GET, ask_path(ask_id, "/wait")?).once_within(limit)).await?;
         let retry_after_s = answer.retry_after_s().filter(|&seconds| seconds > 0);
-        let mut ask: Ask = answer.object()?;
+        let mut ask = answer.ask(ask_id)?;
         ask.retry_after_s = ask.retry_after_s.or(retry_after_s);
         Ok(ask)
     }
@@ -69,7 +71,7 @@ pub(crate) fn ended(ask: Ask) -> WaitResult {
         AskStatus::Pending => WaitEnd::Open,
         status => WaitEnd::from(status.as_str()),
     };
-    WaitResult { ask, end, replayed: false }
+    WaitResult { replayed: ask.replayed, ask, end }
 }
 
 fn pause_of(ask: &Ask) -> Duration {

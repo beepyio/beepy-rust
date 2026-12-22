@@ -31,7 +31,7 @@ impl Runs {
     /// # Errors
     /// [`Error::Config`] for an ID that is empty, `.` or `..`, [`Error::Api`] or [`Error::Network`].
     pub async fn heartbeat(&self, run: &str) -> Result<(), Error> {
-        self.core.send(Call::new(Method::PATCH, run_path(run, "")?).json(&json!({}))?).await.map(drop)
+        self.core.send(Call::new(Method::PATCH, run_path(run, "")?).json(&json!({}))?).await?.nothing(202)
     }
 }
 

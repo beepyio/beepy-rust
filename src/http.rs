@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::client::{Core, header_text};
 use crate::error::{REDIRECT, TIMEOUT};
 use crate::read::{self, Read};
-use crate::{ApiError, Error, NetworkError, Problem};
+use crate::{ApiError, Ask, Error, NetworkError, Problem};
 
 /// One call of the API, whatever the number of its tries.
 pub(crate) struct Call {
@@ -99,12 +99,31 @@ pub(crate) struct Answer {
 
 impl Answer {
     /// The object in the body of a 2xx. An answer that holds none is an error, and final: the API did the work.
-    pub(crate) fn object<T: Read>(self) -> Result<T, Error> {
-        read::object(&self.body).ok_or_else(|| self.into_error(None))
+    pub(crate) fn object<T: Read>(&self) -> Result<T, Error> {
+        read::object(&self.body).ok_or_else(|| self.unusable())
     }
 
-    pub(crate) fn is_replayed(&self) -> bool {
-        self.header("idempotent-replayed") == Some("true")
+    /// The ask that was asked for. Another one is an error, because its answer must never count for this one.
+    pub(crate) fn ask(&self, ask_id: &str) -> Result<Ask, Error> {
+        self.object()
+            .and_then(|ask: Ask| if ask.id.eq_ignore_ascii_case(ask_id) { Ok(ask) } else { Err(self.unusable()) })
+    }
+
+    /// Checks the answer of a call that returns nothing. Another 2xx, such as a page of a proxy, does not say that the
+    /// API did the work.
+    pub(crate) fn nothing(&self, status: u16) -> Result<(), Error> {
+        if self.status == status { Ok(()) } else { Err(self.unusable()) }
+    }
+
+    /// Whether an earlier call with the same key did the work. A key the SDK made belongs to this call alone, so there
+    /// the header only tells of an earlier try.
+    pub(crate) fn is_replayed(&self, key_of_caller: Option<&str>) -> bool {
+        key_of_caller.is_some() && self.header("idempotent-replayed") == Some("true")
+    }
+
+    /// The error for a 2xx that is not what the call returns.
+    pub(crate) fn unusable(&self) -> Error {
+        self.error(None)
     }
 
     /// The `Retry-After` header when it is a whole number.
@@ -116,7 +135,7 @@ impl Answer {
         self.headers.get(name)?.to_str().ok()
     }
 
-    fn into_error(self, problem: Option<Box<Problem>>) -> Error {
+    fn error(&self, problem: Option<Box<Problem>>) -> Error {
         let request_id = self.header("x-request-id").filter(|id| !id.is_empty()).map(str::to_owned);
         let in_problem = problem.as_deref();
         Error::Api(ApiError {
@@ -145,10 +164,7 @@ impl Core {
         match answer.status {
             200..=299 => Ok(answer),
             300..=399 => Err(self.no_answer(REDIRECT)),
-            _ => {
-                let problem = problem_in(&answer.body);
-                Err(answer.into_error(problem))
-            }
+            _ => Err(answer.error(problem_in(&answer.body))),
         }
     }
 

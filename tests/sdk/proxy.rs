@@ -21,8 +21,8 @@ async fn a_call_to_this_machine_uses_no_proxy() {
         return;
     }
     let answer = ok(r#"{"id":"p"}"#);
-    let four = Server::on("127.0.0.1", answer.as_str(), Duration::ZERO).await;
-    let six = Server::on("::1", answer.as_str(), Duration::ZERO).await;
+    let four = Server::on("127.0.0.1", &[&answer], Duration::ZERO).await;
+    let six = Server::on("::1", &[&answer], Duration::ZERO).await;
     for (host, port) in
         [("127.0.0.1", four.port), ("localhost", four.port), ("LOCALHOST", four.port), ("[::1]", six.port)]
     {

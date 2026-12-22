@@ -32,7 +32,7 @@ impl Key {
         match self.core.send_counted(Call::new(Method::POST, "/v1/key/revoke")).await {
             // An earlier try revoked the key, and its answer was lost.
             (2.., Err(Error::Api(error))) if error.status == 401 && error.code == "invalid_api_key" => Ok(()),
-            (_, result) => result.map(drop),
+            (_, result) => result?.nothing(204),
         }
     }
 }

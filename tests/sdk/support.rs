@@ -15,7 +15,7 @@ use tokio::net::TcpListener;
 /// Made up.
 pub const KEY: &str = "bpy_test_example_key";
 
-/// A server on this machine that notes what it hears and gives every connection the same bytes.
+/// A server on this machine that notes what it hears and answers with fixed bytes.
 pub struct Server {
     pub port: u16,
     heard: Arc<Mutex<Vec<String>>>,
@@ -23,19 +23,25 @@ pub struct Server {
 
 impl Server {
     /// Writes the answer and closes the connection, or keeps it open and silent for `then_silent`.
-    pub async fn start(answer: impl Into<Vec<u8>>, then_silent: Duration) -> Self {
-        Self::on("127.0.0.1", answer, then_silent).await
+    pub async fn start(answer: impl AsRef<[u8]>, then_silent: Duration) -> Self {
+        Self::on("127.0.0.1", &[answer], then_silent).await
     }
 
-    pub async fn on(host: &str, answer: impl Into<Vec<u8>>, then_silent: Duration) -> Self {
+    /// Gives each connection the next answer, and the last one to all that follow.
+    pub async fn in_turn(answers: &[String]) -> Self {
+        Self::on("127.0.0.1", answers, Duration::ZERO).await
+    }
+
+    pub async fn on(host: &str, answers: &[impl AsRef<[u8]>], then_silent: Duration) -> Self {
+        let answers: Vec<Vec<u8>> = answers.iter().map(|answer| answer.as_ref().to_vec()).collect();
         let listener = TcpListener::bind((host, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let heard = Arc::new(Mutex::new(Vec::new()));
-        let (notes, answer) = (Arc::clone(&heard), answer.into());
+        let notes = Arc::clone(&heard);
         tokio::spawn(async move {
-            loop {
+            for number in 0..usize::MAX {
                 let (mut stream, _) = listener.accept().await.unwrap();
-                let (notes, answer) = (Arc::clone(&notes), answer.clone());
+                let (notes, answer) = (Arc::clone(&notes), answers[number.min(answers.len() - 1)].clone());
                 tokio::spawn(async move {
                     let request = request_on(&mut stream).await;
                     notes.lock().unwrap().push(request);
@@ -75,21 +81,35 @@ pub async fn request_on(stream: &mut (impl AsyncRead + AsyncWrite + Unpin)) -> S
 }
 
 pub fn ok(body: &str) -> String {
-    format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+    answer("200 OK", "", body)
 }
 
-/// Lets the client sleep in no time.
+/// An answer with more headers, each with its line break.
+pub fn answer(status: &str, headers: &str, body: &str) -> String {
+    let length = if status.starts_with("204") { String::new() } else { format!("content-length: {}\r\n", body.len()) };
+    format!("HTTP/1.1 {status}\r\n{headers}{length}connection: close\r\n\r\n{body}")
+}
+
+/// Lets the client sleep in no time: only its clock moves.
 pub fn without_waiting(builder: BeepyBuilder) -> BeepyBuilder {
-    struct NoTime;
+    struct NoTime(Mutex<Duration>);
     impl Time for NoTime {
-        fn sleep(&self, _: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-            Box::pin(async {})
+        fn sleep(&self, wait: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+            Box::pin(async move { *self.0.lock().unwrap() += wait })
         }
         fn now(&self) -> Duration {
-            Duration::ZERO
+            *self.0.lock().unwrap()
         }
     }
-    kit::with_time(builder, Arc::new(NoTime))
+    kit::with_time(builder, Arc::new(NoTime(Mutex::new(Duration::ZERO))))
+}
+
+/// The status and the code of an API error.
+pub fn api_error<T: std::fmt::Debug>(result: Result<T, Error>) -> (i64, String) {
+    match result {
+        Err(Error::Api(error)) => (error.status, error.code),
+        other => panic!("no API error: {other:?}"),
+    }
 }
 
 pub fn network_reason<T: std::fmt::Debug>(result: Result<T, Error>) -> String {

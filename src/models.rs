@@ -139,7 +139,8 @@ pub struct PostWriteResult {
     /// Fields the API sent that this release does not know.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
-    /// True when this is the stored answer of an earlier call with the same idempotency key.
+    /// True when an earlier call with the same idempotency key did this, and this is its stored answer. Only a key of
+    /// your own can tell. If the SDK had to try again, that earlier call may be this one.
     #[serde(skip)]
     pub replayed: bool,
 }
@@ -272,7 +273,8 @@ pub struct Ask {
     /// Fields the API sent that this release does not know.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
-    /// True when this is the stored answer of an earlier call with the same idempotency key.
+    /// True when an earlier call with the same idempotency key did this, and this is its stored answer. Only a key of
+    /// your own can tell. If the SDK had to try again, that earlier call may be this one.
     #[serde(skip)]
     pub replayed: bool,
 }
@@ -474,7 +476,8 @@ pub struct WaitResult {
     pub ask: Ask,
     /// The status that ended the wait, or [`WaitEnd::Open`] when the time ran out first.
     pub end: WaitEnd,
-    /// True when the ask was there already: an earlier call with the same idempotency key created it.
+    /// True when an earlier call with the same idempotency key created the ask. Only a key of your own can tell. If the
+    /// SDK had to try again, that earlier call may be this one.
     #[serde(skip)]
     pub replayed: bool,
 }
@@ -518,7 +521,8 @@ pub struct Run {
     /// Fields the API sent that this release does not know.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
-    /// True when the run was there already, or when this is the stored answer of an earlier call.
+    /// True when the run was there already, or when an earlier call with the same idempotency key did this. Only a key of
+    /// your own can tell the second. If the SDK had to try again, that earlier call may be this one.
     #[serde(skip)]
     pub replayed: bool,
 }

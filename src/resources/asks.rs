@@ -6,7 +6,7 @@ use std::sync::Arc;
 use reqwest::Method;
 
 use crate::client::Core;
-use crate::http::Call;
+use crate::http::{Answer, Call};
 use crate::wait::{ask_path, ended, wait_limit};
 use crate::{Ask, AskCreate, AskStatus, Error, WaitOptions, WaitResult};
 
@@ -22,10 +22,15 @@ impl Asks {
     /// # Errors
     /// [`Error::Config`] for an idempotency key that a header cannot carry, [`Error::Api`] or [`Error::Network`].
     pub async fn create(&self, ask: AskCreate) -> Result<Ask, Error> {
+        self.send(ask).await.map(|(created, _)| created)
+    }
+
+    /// Sends an ask. It also returns the whole answer.
+    async fn send(&self, ask: AskCreate) -> Result<(Ask, Answer), Error> {
         let call = Call::new(Method::POST, "/v1/asks").json(&ask)?.idempotent(ask.idempotency_key.as_deref())?;
         let answer = self.core.send(call).await?;
-        let replayed = answer.is_replayed();
-        Ok(Ask { replayed, ..answer.object()? })
+        let replayed = answer.is_replayed(ask.idempotency_key.as_deref());
+        Ok((Ask { replayed, ..answer.object()? }, answer))
     }
 
     /// Reads an ask.
@@ -33,7 +38,7 @@ impl Asks {
     /// # Errors
     /// [`Error::Config`] for an ID that is empty, `.` or `..`, [`Error::Api`] or [`Error::Network`].
     pub async fn get(&self, ask_id: &str) -> Result<Ask, Error> {
-        self.core.send(Call::new(Method::GET, ask_path(ask_id, "")?)).await?.object()
+        self.core.send(Call::new(Method::GET, ask_path(ask_id, "")?)).await?.ask(ask_id)
     }
 
     /// Takes an ask back before it is answered.
@@ -42,7 +47,7 @@ impl Asks {
     /// [`Error::Config`] for an ID that is empty, `.` or `..`, [`Error::Api`] or [`Error::Network`]. When the ask is
     /// already answered, the problem in the [`Error::Api`] holds it.
     pub async fn cancel(&self, ask_id: &str) -> Result<Ask, Error> {
-        self.core.send(Call::new(Method::DELETE, ask_path(ask_id, "")?)).await?.object()
+        self.core.send(Call::new(Method::DELETE, ask_path(ask_id, "")?)).await?.ask(ask_id)
     }
 
     /// Waits until an ask is answered, expired or canceled, or until the time limit of the wait passes; then `end` is
@@ -58,6 +63,9 @@ impl Asks {
 
     /// Sends an ask and waits for its answer, as [`Asks::create`] and [`Asks::wait_for_answer`] do.
     ///
+    /// When the wait fails, the ask may still be open and somebody may still answer it, but the error does not hold its
+    /// ID. Call [`Asks::create`] and then [`Asks::wait_for_answer`] to keep the ID.
+    ///
     /// Give each thing to approve an idempotency key of its own, or none: a key that was used before returns the ask of
     /// that time with its answer, so an old approval counts again.
     ///
@@ -65,13 +73,14 @@ impl Asks {
     /// As [`Asks::create`] and [`Asks::wait_for_answer`].
     pub async fn create_and_wait(&self, ask: AskCreate, options: WaitOptions) -> Result<WaitResult, Error> {
         let limit = wait_limit(&options)?;
-        let created = self.create(ask).await?;
-        let replayed = created.replayed;
-        let result = if created.status == AskStatus::Pending {
-            self.core.wait_for_answer(&created.id, limit).await?
-        } else {
-            ended(created)
-        };
-        Ok(WaitResult { replayed, ..result })
+        let (created, answer) = self.send(ask).await?;
+        if created.status != AskStatus::Pending {
+            return Ok(ended(created));
+        }
+        if ask_path(&created.id, "").is_err() {
+            return Err(answer.unusable()); // nobody can wait for an ask without an ID
+        }
+        let result = self.core.wait_for_answer(&created.id, limit).await?;
+        Ok(WaitResult { replayed: created.replayed, ..result })
     }
 }

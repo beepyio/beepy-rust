@@ -45,6 +45,39 @@ async fn the_time_limit_covers_the_whole_answer() {
 }
 
 #[tokio::test]
+async fn an_answer_that_never_becomes_one_ends_inside_the_time_limit() {
+    let upgrade = "HTTP/1.1 101 Switching Protocols\r\nupgrade: other\r\nconnection: upgrade\r\n\r\n";
+    for answer in [
+        "HTTP/1.1 101 Switching Protocols\r\n\r\n",
+        upgrade,
+        "HTTP/1.1 100 Continue\r\n\r\n",
+        "HTTP/1.1 103 Early Hints\r\nlink: </a>\r\n\r\n",
+        "HTTP/1.1 199 Other\r\n\r\n",
+    ] {
+        for then_silent in [LONG, Duration::ZERO] {
+            let server = Server::start(answer, then_silent).await;
+            let beepy = client_of(&server).timeout(Duration::from_millis(300)).max_tries(1).build().unwrap();
+            let start = Instant::now();
+            assert!(beepy.posts().get("p").await.is_err(), "{answer}");
+            assert!(beepy.key().revoke().await.is_err(), "{answer}");
+            assert!(start.elapsed() < Duration::from_secs(5), "{answer}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_wait_ends_soon_after_its_limit() {
+    let server = Server::start("", LONG).await;
+    let beepy = client_of(&server).timeout(LONG).build().unwrap();
+    let start = Instant::now();
+    let wait = beepy.asks().wait_for_answer("a", WaitOptions::new().timeout(Duration::from_millis(100))).await;
+    assert_eq!(network_reason(wait), "timeout");
+    let took = start.elapsed();
+    assert!(took > Duration::from_secs(10) && took < Duration::from_secs(12), "{took:?}");
+    assert_eq!(server.heard().len(), 2); // the wait call and one last read
+}
+
+#[tokio::test]
 async fn a_dropped_connection_is_tried_again() {
     for answer in ["", "HTTP/1.1 200 OK\r\ncontent-length: 99\r\n\r\n{\"id\":"] {
         let server = Server::start(answer, Duration::ZERO).await;

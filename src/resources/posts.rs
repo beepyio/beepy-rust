@@ -23,7 +23,7 @@ impl Posts {
     pub async fn create(&self, post: PostCreate) -> Result<PostWriteResult, Error> {
         let call = Call::new(Method::POST, "/v1/posts").json(&post)?.idempotent(post.idempotency_key.as_deref())?;
         let answer = self.core.send(call).await?;
-        let replayed = answer.is_replayed();
+        let replayed = answer.is_replayed(post.idempotency_key.as_deref());
         Ok(PostWriteResult { replayed, ..answer.object()? })
     }
 
@@ -56,7 +56,7 @@ impl Posts {
     /// # Errors
     /// [`Error::Config`] for an ID that is empty, `.` or `..`, [`Error::Api`] or [`Error::Network`].
     pub async fn retract(&self, post_id: &str) -> Result<(), Error> {
-        self.core.send(Call::new(Method::DELETE, post_path(post_id, "")?)).await.map(drop)
+        self.core.send(Call::new(Method::DELETE, post_path(post_id, "")?)).await?.nothing(204)
     }
 }
 
