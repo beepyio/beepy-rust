@@ -1,0 +1,490 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Joystery Ltd
+
+//! Lets the shared test kit of the Beepy SDKs call this one: a JSON object per line comes in, and one goes out. It
+//! judges nothing.
+
+use std::io::{self, BufRead, Write};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use beepy::kit::{self, Time};
+use beepy::{
+    AnswerValue, Ask, AskCreate, AskOption, AskQuestion, Beepy, BodyType, Channel, ChannelListParams, ChannelType,
+    Error, KeyInfo, Page, Post, PostCreate, PostLinkInput, PostListParams, PostStatus, PostWriteResult, Priority, Run,
+    TestOutcome, Tone, WaitOptions, WaitResult,
+};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+type Object = Map<String, Value>;
+
+/// What [`call`] knows.
+const OPS: &[&str] = &[
+    "key.get",
+    "key.revoke",
+    "posts.create",
+    "posts.get",
+    "posts.list",
+    "posts.resolve",
+    "posts.retract",
+    "asks.create",
+    "asks.get",
+    "asks.cancel",
+    "asks.wait_for_answer",
+    "asks.create_and_wait",
+    "runs.get",
+    "runs.heartbeat",
+    "channels.list",
+    "channels.get",
+];
+
+/// One line for each op, so that this compiles only if the names exist.
+async fn call(client: &Beepy, op: &str, args: &mut Args) -> Result<Written, Failure> {
+    Ok(match op {
+        "key.get" => client.key().get().await?.into(),
+        "key.revoke" => client.key().revoke().await?.into(),
+        "posts.create" => client.posts().create(post_create(args)?).await?.into(),
+        "posts.get" => client.posts().get(&args.text("post_id")?).await?.into(),
+        "posts.list" => client.posts().list(post_list(args)?).await?.into(),
+        "posts.resolve" => client.posts().resolve(&args.text("post_id")?).await?.into(),
+        "posts.retract" => client.posts().retract(&args.text("post_id")?).await?.into(),
+        "asks.create" => client.asks().create(ask_create(args)?).await?.into(),
+        "asks.get" => client.asks().get(&args.text("ask_id")?).await?.into(),
+        "asks.cancel" => client.asks().cancel(&args.text("ask_id")?).await?.into(),
+        "asks.wait_for_answer" => {
+            client.asks().wait_for_answer(&args.text("ask_id")?, wait_options(args)?).await?.into()
+        }
+        "asks.create_and_wait" => client.asks().create_and_wait(ask_create(args)?, wait_options(args)?).await?.into(),
+        "runs.get" => client.runs().get(&args.text("run")?).await?.into(),
+        "runs.heartbeat" => client.runs().heartbeat(&args.text("run")?).await?.into(),
+        "channels.list" => client.channels().list(channel_list(args)?).await?.into(),
+        "channels.get" => client.channels().get(&args.text("channel_id")?).await?.into(),
+        _ => return Err(fault(format!("there is no op {op}"))),
+    })
+}
+
+/// Why a call gave no result: an error of the SDK, or a fault of the driver itself.
+enum Failure {
+    Sdk(Error),
+    Driver(String),
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self::Sdk(error)
+    }
+}
+
+fn fault(message: impl Into<String>) -> Failure {
+    Failure::Driver(message.into())
+}
+
+/// The arguments of a call, or the fields of an object in them. What nobody takes is a fault.
+struct Args(Object);
+
+impl Args {
+    fn of(value: Value) -> Result<Self, Failure> {
+        match value {
+            Value::Object(fields) => Ok(Self(fields)),
+            other => Err(fault(format!("not an object: {other}"))),
+        }
+    }
+
+    fn take(&mut self, name: &str) -> Result<Value, Failure> {
+        self.0.remove(name).ok_or_else(|| fault(format!("{name} is missing")))
+    }
+
+    fn text(&mut self, name: &str) -> Result<String, Failure> {
+        text(self.take(name)?)
+    }
+}
+
+fn text(value: Value) -> Result<String, Failure> {
+    match value {
+        Value::String(text) => Ok(text),
+        other => Err(fault(format!("not a text: {other}"))),
+    }
+}
+
+fn number(value: &Value) -> Result<i64, Failure> {
+    value.as_i64().ok_or_else(|| fault(format!("not a whole number: {value}")))
+}
+
+fn yes_or_no(value: &Value) -> Result<bool, Failure> {
+    value.as_bool().ok_or_else(|| fault(format!("not true or false: {value}")))
+}
+
+fn seconds(value: &Value) -> Result<Duration, Failure> {
+    value
+        .as_f64()
+        .and_then(|s| Duration::try_from_secs_f64(s).ok())
+        .ok_or_else(|| fault(format!("not a number of seconds: {value}")))
+}
+
+fn list<T>(value: Value, item: impl Fn(Value) -> Result<T, Failure>) -> Result<Vec<T>, Failure> {
+    match value {
+        Value::Array(items) => items.into_iter().map(item).collect(),
+        other => Err(fault(format!("not a list: {other}"))),
+    }
+}
+
+fn unknown<T>(name: &str) -> Result<T, Failure> {
+    Err(fault(format!("the SDK has no argument {name}")))
+}
+
+fn post_create(args: &mut Args) -> Result<PostCreate, Failure> {
+    let mut body = Args::of(args.take("body")?)?;
+    let mut post = PostCreate::new(body.text("title")?);
+    for (name, value) in body.0 {
+        post = match name.as_str() {
+            "channel_id" => post.channel_id(text(value)?),
+            "text" => post.text(text(value)?),
+            "priority" => post.priority(Priority::from(text(value)?.as_str())),
+            "url" => post.url(text(value)?),
+            "links" => post.links(list(value, post_link)?),
+            "event" => post.event(text(value)?),
+            "tags" => post.tags(list(value, text)?),
+            "tone" => post.tone(Tone::from(text(value)?.as_str())),
+            "collapse_key" => post.collapse_key(text(value)?),
+            "expires_in" => post.expires_in(number(&value)?),
+            "body" => post.body(value),
+            "body_type" => post.body_type(BodyType::from(text(value)?.as_str())),
+            "language" => post.language(text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    if let Some(key) = args.0.remove("idempotency_key") {
+        post = post.idempotency_key(text(key)?);
+    }
+    Ok(post)
+}
+
+fn post_link(link: Value) -> Result<PostLinkInput, Failure> {
+    let mut fields = Args::of(link)?;
+    let mut link = PostLinkInput::new(fields.text("url")?);
+    for (name, value) in fields.0 {
+        link = match name.as_str() {
+            "label" => link.label(text(value)?),
+            "kind" => link.kind(text(value)?),
+            "file_name" => link.file_name(text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    Ok(link)
+}
+
+fn post_list(args: &mut Args) -> Result<PostListParams, Failure> {
+    let mut params = PostListParams::new();
+    for (name, value) in query(args)? {
+        params = match name.as_str() {
+            "channel_id" => params.channel_id(text(value)?),
+            "status" => params.status(PostStatus::from(text(value)?.as_str())),
+            "sender" => params.sender(text(value)?),
+            "collapse_key" => params.collapse_key(text(value)?),
+            "tag" => params.tag(list(value, text)?),
+            "tone" => params.tone(Tone::from(text(value)?.as_str())),
+            "limit" => params.limit(number(&value)?),
+            "cursor" => params.cursor(text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    Ok(params)
+}
+
+fn channel_list(args: &mut Args) -> Result<ChannelListParams, Failure> {
+    let mut params = ChannelListParams::new();
+    for (name, value) in query(args)? {
+        params = match name.as_str() {
+            "type" => params.type_(ChannelType::from(text(value)?.as_str())),
+            "limit" => params.limit(number(&value)?),
+            "cursor" => params.cursor(text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    Ok(params)
+}
+
+fn query(args: &mut Args) -> Result<Object, Failure> {
+    args.0.remove("query").map_or_else(|| Ok(Object::new()), |query| Ok(Args::of(query)?.0))
+}
+
+fn ask_create(args: &mut Args) -> Result<AskCreate, Failure> {
+    let mut body = Args::of(args.take("body")?)?;
+    let mut ask = AskCreate::new(body.text("title")?, list(body.take("questions")?, question)?);
+    for (name, value) in body.0 {
+        ask = match name.as_str() {
+            "channel_id" => ask.channel_id(text(value)?),
+            "text" => ask.text(text(value)?),
+            "priority" => ask.priority(Priority::from(text(value)?.as_str())),
+            "kind" => ask.kind(text(value)?),
+            "expires_in" => ask.expires_in(number(&value)?),
+            "ref" => ask.ref_(text(value)?),
+            "metadata" => ask.metadata(Args::of(value)?.0),
+            "callback_endpoint_id" => ask.callback_endpoint_id(text(value)?),
+            "test_outcome" => ask.test_outcome(test_outcome(value)?),
+            "url" => ask.url(text(value)?),
+            "event" => ask.event(text(value)?),
+            "tags" => ask.tags(list(value, text)?),
+            "tone" => ask.tone(Tone::from(text(value)?.as_str())),
+            "body" => ask.body(value),
+            "body_type" => ask.body_type(BodyType::from(text(value)?.as_str())),
+            "language" => ask.language(text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    if let Some(key) = args.0.remove("idempotency_key") {
+        ask = ask.idempotency_key(text(key)?);
+    }
+    Ok(ask)
+}
+
+fn question(question: Value) -> Result<AskQuestion, Failure> {
+    let mut fields = Args::of(question)?;
+    let mut question = AskQuestion::new(fields.text("key")?);
+    for (name, value) in fields.0 {
+        question = match name.as_str() {
+            "text" => question.text(text(value)?),
+            "options" => list(value, option)?.into_iter().fold(question, AskQuestion::option),
+            "multi" => question.multi(yes_or_no(&value)?),
+            "allow_text" => question.allow_text(yes_or_no(&value)?),
+            _ => return unknown(&name),
+        };
+    }
+    Ok(question)
+}
+
+fn option(option: Value) -> Result<AskOption, Failure> {
+    let mut fields = Args::of(option)?;
+    let mut option = AskOption::new(fields.text("key")?, fields.text("label")?);
+    for (name, value) in fields.0 {
+        option = match name.as_str() {
+            "description" => option.description(text(value)?),
+            "recommended" => option.recommended(yes_or_no(&value)?),
+            _ => return unknown(&name),
+        };
+    }
+    Ok(option)
+}
+
+fn test_outcome(outcome: Value) -> Result<TestOutcome, Failure> {
+    let mut outcome_ = TestOutcome::new();
+    for (name, value) in Args::of(outcome)?.0 {
+        outcome_ = match name.as_str() {
+            "status" => outcome_.status(text(value)?),
+            "answers" => {
+                let answers = Args::of(value)?.0.into_iter().map(|(key, value)| Ok((key, answer_value(value)?)));
+                outcome_.answers(answers.collect::<Result<Vec<_>, Failure>>()?)
+            }
+            "after_s" => outcome_.after_s(number(&value)?),
+            _ => return unknown(&name),
+        };
+    }
+    Ok(outcome_)
+}
+
+fn answer_value(value: Value) -> Result<AnswerValue, Failure> {
+    let mut answer = AnswerValue::new();
+    for (name, value) in Args::of(value)?.0 {
+        answer = match name.as_str() {
+            "options" => answer.options(list(value, text)?),
+            "text" => answer.text(text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    Ok(answer)
+}
+
+fn wait_options(args: &mut Args) -> Result<WaitOptions, Failure> {
+    let options = WaitOptions::new();
+    Ok(match args.0.remove("timeout_s") {
+        Some(limit) => options.timeout(seconds(&limit)?),
+        None => options,
+    })
+}
+
+/// A returned object, written back with the names of the API.
+struct Written {
+    result: Value,
+    replayed: Option<bool>,
+    extra_keys: Vec<String>,
+}
+
+fn written(object: &impl Serialize, replayed: Option<bool>, extra: &Object) -> Written {
+    Written { result: json!(object), replayed, extra_keys: extra.keys().cloned().collect() }
+}
+
+impl From<()> for Written {
+    fn from((): ()) -> Self {
+        written(&Value::Null, None, &Object::new())
+    }
+}
+
+impl From<WaitResult> for Written {
+    fn from(result: WaitResult) -> Self {
+        written(&result, Some(result.replayed), &result.ask.extra)
+    }
+}
+
+impl<T: Serialize> From<Page<T>> for Written {
+    fn from(page: Page<T>) -> Self {
+        written(&page, None, &page.extra)
+    }
+}
+
+macro_rules! written_from {
+    ($($type:ident)* , replayed: $($write:ident)*) => {
+        $(impl From<$type> for Written {
+            fn from(object: $type) -> Self {
+                written(&object, None, &object.extra)
+            }
+        })*
+        $(impl From<$write> for Written {
+            fn from(object: $write) -> Self {
+                written(&object, Some(object.replayed), &object.extra)
+            }
+        })*
+    };
+}
+
+written_from!(Post Channel KeyInfo, replayed: PostWriteResult Ask Run);
+
+/// An error as the kit wants it, and the names in the `extra` of its problem.
+fn error_object(error: &Error) -> (Value, Vec<String>) {
+    let message = error.to_string();
+    match error {
+        Error::Api(e) => (
+            json!({
+                "type": "api", "message": message, "status": e.status, "code": e.code, "problem": e.problem,
+                "request_id": e.request_id, "retry_after_s": e.retry_after_s,
+            }),
+            e.problem.iter().flat_map(|problem| problem.extra.keys().cloned()).collect(),
+        ),
+        Error::Network(e) => {
+            (json!({"type": "network", "message": message, "url": e.url, "reason": e.reason}), Vec::new())
+        }
+        Error::Config(_) => (json!({"type": "config", "message": message}), Vec::new()),
+        Error::Webhook(e) => (json!({"type": "webhook", "message": message, "reason": e.reason}), Vec::new()),
+        _ => (json!({"type": "driver", "message": message}), Vec::new()),
+    }
+}
+
+/// Hands every sleep to the kit, which moves its clock instead of waiting.
+struct KitTime {
+    http: reqwest::Client,
+    sleep_url: String,
+    now: Mutex<Duration>,
+    fault: Mutex<Option<String>>,
+}
+
+impl KitTime {
+    async fn ask_kit(&self, wait: Duration) -> Result<Duration, String> {
+        let body = json!({"s": wait.as_secs_f64()}).to_string();
+        let request = self.http.post(&self.sleep_url).header("content-type", "application/json").body(body);
+        let answer = request.send().await.map_err(|error| error.to_string())?;
+        let answer = answer.bytes().await.map_err(|error| error.to_string())?;
+        let answer: Value = serde_json::from_slice(&answer).map_err(|error| error.to_string())?;
+        answer["now_ms"].as_u64().map(Duration::from_millis).ok_or_else(|| format!("the kit did not sleep: {answer}"))
+    }
+}
+
+impl Time for KitTime {
+    fn sleep(&self, wait: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            match self.ask_kit(wait).await {
+                Ok(now) => *locked(&self.now) = now,
+                Err(error) => *locked(&self.fault) = Some(error),
+            }
+        })
+    }
+
+    fn now(&self) -> Duration {
+        *locked(&self.now)
+    }
+}
+
+fn locked<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Makes a client and calls the one method the line names.
+async fn run(line: &mut Args, time: &Arc<KitTime>, retries: &Arc<Mutex<Vec<Value>>>) -> Result<Written, Failure> {
+    let mut options = Args::of(line.take("client")?)?;
+    let heard = Arc::clone(retries);
+    let mut builder = Beepy::builder(options.text("api_key")?).base_url(&line.text("base_url")?).on_retry(
+        move |error, wait, next_try| {
+            let mut retry = error_object(error).0;
+            retry["wait_s"] = json!(wait.as_secs_f64());
+            retry["next_try"] = json!(next_try);
+            locked(&heard).push(retry);
+        },
+    );
+    for (name, value) in options.0 {
+        builder = match name.as_str() {
+            "timeout_s" => builder.timeout(seconds(&value)?),
+            "max_tries" => {
+                builder.max_tries(u32::try_from(number(&value)?).map_err(|_| fault("max_tries is out of range"))?)
+            }
+            "user_agent" => builder.user_agent(&text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    let client = kit::with_time(builder, Arc::clone(time) as Arc<dyn Time>).build()?;
+    let mut args = Args::of(line.take("args")?)?;
+    let result = call(&client, &line.text("op")?, &mut args).await;
+    if let Some(error) = locked(&time.fault).take() {
+        return Err(Failure::Driver(error));
+    }
+    match args.0.keys().next() {
+        Some(name) => unknown(name),
+        None => result,
+    }
+}
+
+async fn answer_to(line: &str, http: &reqwest::Client) -> Value {
+    let mut line = match serde_json::from_str(line) {
+        Ok(Value::Object(fields)) => Args(fields),
+        _ => return json!({"ok": false, "error": {"type": "driver", "message": "the line is no JSON object"}}),
+    };
+    if line.0.get("cmd") == Some(&json!("hello")) {
+        return json!({"sdk": "rust", "version": env!("CARGO_PKG_VERSION"), "protocol": 1, "ops": OPS});
+    }
+    let time = Arc::new(KitTime {
+        http: http.clone(),
+        sleep_url: format!("{}/__kit/sleep", line.0.get("kit_url").and_then(Value::as_str).unwrap_or_default()),
+        now: Mutex::new(Duration::from_millis(line.0.get("now_ms").and_then(Value::as_u64).unwrap_or_default())),
+        fault: Mutex::new(None),
+    });
+    let retries = Arc::new(Mutex::new(Vec::new()));
+    let result = run(&mut line, &time, &retries).await;
+    let mut answer = json!({"id": line.0.get("id"), "ok": result.is_ok(), "retries": *locked(&retries)});
+    match result {
+        Ok(written) => {
+            answer["result"] = written.result;
+            answer["extra_keys"] = json!(written.extra_keys);
+            if let Some(replayed) = written.replayed {
+                answer["replayed"] = json!(replayed);
+            }
+        }
+        Err(Failure::Sdk(error)) => {
+            let (error, extra_keys) = error_object(&error);
+            answer["error"] = error;
+            answer["extra_keys"] = json!(extra_keys);
+        }
+        Err(Failure::Driver(message)) => answer["error"] = json!({"type": "driver", "message": message}),
+    }
+    answer
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let http = reqwest::Client::builder().no_proxy().build()?;
+    for line in io::stdin().lock().lines() {
+        let answer = answer_to(&line?, &http).await;
+        let mut out = io::stdout().lock();
+        writeln!(out, "{answer}")?;
+        out.flush()?;
+    }
+    Ok(())
+}
