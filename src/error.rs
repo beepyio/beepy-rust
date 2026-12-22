@@ -65,6 +65,31 @@ pub struct WebhookError {
     pub reason: String,
 }
 
+/// The reasons of a [`WebhookError`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum WebhookFault {
+    MissingHeader,
+    BadTimestamp,
+    OutOfTolerance,
+    NoMatchingSignature,
+    BadSecret,
+    BadPayload,
+}
+
+impl From<WebhookFault> for Error {
+    fn from(fault: WebhookFault) -> Self {
+        let reason = match fault {
+            WebhookFault::MissingHeader => "missing_header",
+            WebhookFault::BadTimestamp => "bad_timestamp",
+            WebhookFault::OutOfTolerance => "timestamp_out_of_tolerance",
+            WebhookFault::NoMatchingSignature => "no_matching_signature",
+            WebhookFault::BadSecret => "bad_secret",
+            WebhookFault::BadPayload => "bad_payload",
+        };
+        Self::Webhook(WebhookError { reason: reason.to_owned() })
+    }
+}
+
 impl Error {
     pub(crate) fn config(message: impl Into<String>) -> Self {
         Self::Config(ConfigError { message: message.into() })

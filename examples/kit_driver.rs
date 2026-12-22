@@ -14,7 +14,7 @@ use beepy::{
     AnswerValue, Ask, AskCreate, AskListParams, AskOption, AskQuestion, AskStatus, Beepy, BodyType, Channel,
     ChannelListParams, ChannelType, Error, KeyInfo, Page, Post, PostCreate, PostLinkInput, PostListParams, PostStatus,
     PostWriteResult, Priority, RawRequest, RawResponse, Run, RunEnd, RunResult, RunStart, RunUpdate, TestOutcome, Tone,
-    WaitEnd, WaitOptions, WaitResult,
+    WaitEnd, WaitOptions, WaitResult, Webhook, WebhookEvent, WebhookHeaders,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -46,10 +46,11 @@ const OPS: &[&str] = &[
     "channels.get",
     "request",
     "approved",
+    "webhook.verify",
 ];
 
 /// One line for each op, so that this compiles only if the names exist.
-async fn call(client: &Beepy, op: &str, args: &mut Args) -> Result<Written, Failure> {
+async fn call(client: &Beepy, op: &str, args: &mut Args, now: Duration) -> Result<Written, Failure> {
     Ok(match op {
         "key.get" => client.key().get().await?.into(),
         "key.revoke" => client.key().revoke().await?.into(),
@@ -76,6 +77,7 @@ async fn call(client: &Beepy, op: &str, args: &mut Args) -> Result<Written, Fail
         "channels.get" => client.channels().get(&args.text("channel_id")?).await?.into(),
         "request" => client.request(&args.text("method")?, &args.text("path")?, raw_request(args)?).await?.into(),
         "approved" => approved(args)?.into(),
+        "webhook.verify" => webhook_verify(args, now)?.into(),
         _ => return Err(fault(format!("there is no op {op}"))),
     })
 }
@@ -420,6 +422,27 @@ fn wait_options(args: &mut Args) -> Result<WaitOptions, Failure> {
     })
 }
 
+/// Makes a `Webhook` whose clock stands at the time of the call, and checks one request with it.
+fn webhook_verify(args: &mut Args, now: Duration) -> Result<WebhookEvent, Failure> {
+    let (secret, payload) = (args.text("secret")?, args.text("payload")?);
+    let tolerance = args.0.remove("tolerance_s").map(|limit| seconds(&limit)).transpose()?;
+    let headers = Args::of(args.take("headers")?)?.0;
+    let header = |wanted: &str| {
+        let found = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case(wanted));
+        found.map_or_else(|| Ok(String::new()), |(_, value)| text(value.clone()))
+    };
+    let headers = WebhookHeaders {
+        id: header("webhook-id")?,
+        timestamp: header("webhook-timestamp")?,
+        signature: header("webhook-signature")?,
+    };
+    let mut webhook = kit::webhook_at(Webhook::new(&secret)?, now);
+    if let Some(tolerance) = tolerance {
+        webhook = webhook.tolerance(tolerance)?;
+    }
+    Ok(webhook.verify(payload.as_bytes(), &headers)?)
+}
+
 /// A returned object, written back with the names of the API.
 struct Written {
     result: Value,
@@ -440,6 +463,12 @@ impl From<()> for Written {
 impl From<bool> for Written {
     fn from(yes: bool) -> Self {
         written(&yes, None, &Object::new())
+    }
+}
+
+impl From<WebhookEvent> for Written {
+    fn from(event: WebhookEvent) -> Self {
+        written(&event, None, &Object::new())
     }
 }
 
@@ -562,7 +591,7 @@ async fn run(line: &mut Args, time: &Arc<KitTime>, retries: &Arc<Mutex<Vec<Value
     }
     let client = kit::with_time(builder, Arc::clone(time) as Arc<dyn Time>).build()?;
     let mut args = Args::of(line.take("args")?)?;
-    let result = call(&client, &line.text("op")?, &mut args).await;
+    let result = call(&client, &line.text("op")?, &mut args, time.now()).await;
     if let Some(error) = locked(&time.fault).take() {
         return Err(Failure::Driver(error));
     }

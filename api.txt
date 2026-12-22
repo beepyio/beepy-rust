@@ -570,5 +570,20 @@ field WaitResult.end: WaitEnd
 field WaitResult.replayed: bool
 fn WaitResult::approved(&self) -> bool
 fn WaitResult::approved_with(&self, question: &str, option: &str) -> bool
+struct Webhook: Clone + Debug
+fn Webhook::new(secret: &str) -> Result<Self, Error>
+fn Webhook::tolerance(self, tolerance: Duration) -> Result<Self, Error>
+fn Webhook::verify(&self, payload: &[u8], headers: &WebhookHeaders) -> Result<WebhookEvent, Error>
 #[non_exhaustive] struct WebhookError: Clone + Debug + Display + Eq + Error + PartialEq
 field WebhookError.reason: String
+#[non_exhaustive] struct WebhookEvent: Clone + Debug + PartialEq + Serialize
+field WebhookEvent.ask: Option<Ask>
+field WebhookEvent.data: Map<String, Value>
+field WebhookEvent.id: String
+field WebhookEvent.run: Option<Run>
+field WebhookEvent.timestamp: String
+field WebhookEvent.type_: String
+struct WebhookHeaders: Clone + Debug + Eq + PartialEq
+field WebhookHeaders.id: String
+field WebhookHeaders.signature: String
+field WebhookHeaders.timestamp: String

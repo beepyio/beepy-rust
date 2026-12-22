@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::read;
-use crate::time::Clock;
-use crate::{Ask, BeepyBuilder, WaitEnd, WaitResult};
+use crate::time::{Clock, WallClock};
+use crate::{Ask, BeepyBuilder, WaitEnd, WaitResult, Webhook};
 
 /// A sleep and a clock that need no real time.
 pub trait Time: Send + Sync {
@@ -23,6 +23,13 @@ pub trait Time: Send + Sync {
 pub fn with_time(mut builder: BeepyBuilder, time: Arc<dyn Time>) -> BeepyBuilder {
     builder.clock = Clock::Kit(time);
     builder
+}
+
+/// Lets the check of webhook events read this time since 1970 as the present.
+#[must_use]
+pub fn webhook_at(mut webhook: Webhook, now: Duration) -> Webhook {
+    webhook.clock = WallClock::Kit(now);
+    webhook
 }
 
 /// Reads an ask as the answer of a call is read.

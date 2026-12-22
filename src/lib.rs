@@ -31,6 +31,7 @@ pub mod resources;
 mod retry;
 mod time;
 mod wait;
+mod webhook;
 
 pub use client::{Beepy, BeepyBuilder};
 pub use error::{ApiError, ConfigError, Error, NetworkError, WebhookError};
@@ -44,3 +45,4 @@ pub use params::{
     AskCreate, AskListParams, ChannelListParams, PostCreate, PostLinkInput, PostListParams, RawRequest, RunEnd,
     RunStart, RunUpdate, TestOutcome, WaitOptions,
 };
+pub use webhook::{Webhook, WebhookEvent, WebhookHeaders};
