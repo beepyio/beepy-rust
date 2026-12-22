@@ -266,7 +266,8 @@ fn reason_of(error: &reqwest::Error) -> String {
     innermost.map_or_else(|| "connection failed".to_owned(), ToString::to_string)
 }
 
-/// The problem in the body of an answer: an object with a code that says something and a title. A field of another type is passed over.
+/// The problem in the body of an answer: an object with a title and a code that is not empty. A field of another type is
+/// passed over.
 fn problem_in(body: &[u8]) -> Option<Box<Problem>> {
     let value: Value = serde_json::from_slice(body).ok()?;
     if value.get("code")?.as_str()?.is_empty() || !value.get("title")?.is_string() {
