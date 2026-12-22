@@ -53,7 +53,8 @@ impl Webhook {
     }
 
     /// Sets how far the time of an event may be from the clock of this machine, earlier or later. The default is 5
-    /// minutes. This check refuses an event that somebody caught and sends again later, so keep it short.
+    /// minutes. This check refuses an event that somebody caught and sends again later; a very long tolerance switches it
+    /// off.
     ///
     /// # Errors
     /// [`Error::Config`] when it is 0.
@@ -129,7 +130,8 @@ pub struct WebhookEvent {
     pub timestamp: String,
     /// What the event is about, as it came.
     pub data: Map<String, Value>,
-    /// The ask in `data`, if there is one.
+    /// The ask in `data`, if there is one. It can be any ask the endpoint hears about, so compare its `id` before its
+    /// answer lets something happen.
     pub ask: Option<Ask>,
     /// The run in `data`, if there is one.
     pub run: Option<Run>,
