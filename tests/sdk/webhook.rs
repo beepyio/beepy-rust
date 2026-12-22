@@ -13,9 +13,9 @@ use sha2::Sha256;
 /// Made up.
 const SECRET_KEY: &[u8] = b"kit-example-key-not-a-real-one!!";
 const NOW: u64 = 1_796_271_790;
-const EVENT: &[u8] = br#"{"type":"post.confirmed","timestamp":"2026-12-03T04:22:40Z","data":{}}"#;
+pub const EVENT: &[u8] = br#"{"type":"post.confirmed","timestamp":"2026-12-03T04:22:40Z","data":{}}"#;
 
-fn secret() -> String {
+pub fn secret() -> String {
     format!("whsec_{}", BASE64.encode(SECRET_KEY))
 }
 
@@ -26,7 +26,7 @@ fn signature(key: &[u8], id: &str, timestamp: &str, payload: &[u8]) -> String {
     format!("v1,{}", BASE64.encode(signer.finalize().into_bytes()))
 }
 
-fn signed(timestamp: &str, payload: &[u8]) -> WebhookHeaders {
+pub fn signed(timestamp: &str, payload: &[u8]) -> WebhookHeaders {
     let signature = signature(SECRET_KEY, "msg_1", timestamp, payload);
     WebhookHeaders { id: "msg_1".into(), timestamp: timestamp.into(), signature }
 }

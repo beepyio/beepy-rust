@@ -8,5 +8,6 @@ mod client;
 mod connection;
 mod https;
 mod proxy;
+mod readme;
 mod support;
 mod webhook;
