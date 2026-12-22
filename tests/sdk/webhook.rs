@@ -65,6 +65,7 @@ fn a_tolerance_of_your_own_counts() {
     }
     let error = webhook.tolerance(Duration::ZERO).unwrap_err();
     assert!(matches!(&error, Error::Config(_)) && error.to_string().starts_with("tolerance: "), "{error:?}");
+    assert!(!format!("{error:?}").contains(&BASE64.encode(SECRET_KEY)), "{error:?}");
 }
 
 #[test]

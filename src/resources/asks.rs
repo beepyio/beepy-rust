@@ -6,7 +6,7 @@ use std::sync::Arc;
 use reqwest::Method;
 
 use crate::client::Core;
-use crate::http::{Answer, Call};
+use crate::http::Call;
 use crate::wait::{WAIT_CALL_TIMEOUT, ask_path, ended, wait_limit};
 use crate::{Ask, AskCreate, AskListParams, AskStatus, Error, Page, WaitOptions, WaitResult};
 
@@ -22,15 +22,14 @@ impl Asks {
     /// # Errors
     /// [`Error::Config`] for an idempotency key that a header cannot carry, [`Error::Api`] or [`Error::Network`].
     pub async fn create(&self, ask: AskCreate) -> Result<Ask, Error> {
-        self.send(ask).await.map(|(created, _)| created)
-    }
-
-    /// Sends an ask. It also returns the whole answer.
-    async fn send(&self, ask: AskCreate) -> Result<(Ask, Answer), Error> {
         let call = Call::new(Method::POST, "/v1/asks").json(&ask)?.idempotent(ask.idempotency_key.as_deref())?;
         let answer = self.core.send(call).await?;
         let replayed = answer.is_replayed(ask.idempotency_key.as_deref());
-        Ok((Ask { replayed, ..answer.object()? }, answer))
+        let created = Ask { replayed, ..answer.object()? };
+        if ask_path(&created.id, "").is_err() {
+            return Err(answer.unusable()); // nobody could say which ask it is
+        }
+        Ok(created)
     }
 
     /// Reads an ask.
@@ -91,12 +90,9 @@ impl Asks {
     /// As [`Asks::create`] and [`Asks::wait_for_answer`].
     pub async fn create_and_wait(&self, ask: AskCreate, options: WaitOptions) -> Result<WaitResult, Error> {
         let limit = wait_limit(&options)?;
-        let (created, answer) = self.send(ask).await?;
+        let created = self.create(ask).await?;
         if created.status != AskStatus::Pending {
             return Ok(ended(created));
-        }
-        if ask_path(&created.id, "").is_err() {
-            return Err(answer.unusable()); // nobody can wait for an ask without an ID
         }
         let result = self.core.wait_for_answer(&created.id, limit).await?;
         Ok(WaitResult { replayed: created.replayed, ..result })

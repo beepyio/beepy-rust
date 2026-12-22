@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::client::Core;
 use crate::error::REDIRECT;
-use crate::http::{Answer, Call};
+use crate::http::{Answer, Call, Failure};
 use crate::{ApiError, Error};
 
 /// The longest wait before another try. A longer one is left to the caller.
@@ -21,11 +21,11 @@ impl Core {
     pub(crate) async fn send_counted(&self, call: Call) -> (u32, Result<Answer, Error>) {
         let mut number = 1;
         loop {
-            let error = match self.exchange(&call).await {
+            let Failure { error, is_final } = match self.exchange(&call).await {
                 Ok(answer) => return (number, Ok(answer)),
-                Err(error) => error,
+                Err(failure) => failure,
             };
-            if call.once || number >= self.max_tries {
+            if is_final || call.once || number >= self.max_tries {
                 return (number, Err(error));
             }
             let Some(wait) = wait_before(number + 1, &error) else {

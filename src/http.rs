@@ -9,7 +9,7 @@ use std::io;
 use std::time::Duration;
 
 use reqwest::Method;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT};
+use reqwest::header::{AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -17,6 +17,9 @@ use crate::client::{Core, header_text};
 use crate::error::{REDIRECT, TIMEOUT};
 use crate::read::{self, Read};
 use crate::{ApiError, Ask, Error, NetworkError, Problem, RawResponse};
+
+/// The largest answer that is read. No answer of the API comes near it, and a larger one could fill the memory.
+const LARGEST_BODY: usize = 32 * 1024 * 1024;
 
 /// One call of the API, whatever the number of its tries.
 pub(crate) struct Call {
@@ -98,13 +101,27 @@ impl Call {
 pub(crate) struct Answer {
     pub(crate) status: u16,
     headers: HeaderMap,
-    body: Vec<u8>,
+    /// `None` when it is too large or packed. The SDK asks for no packed answer and cannot unpack one.
+    body: Option<Vec<u8>>,
+}
+
+/// Why one try gave nothing.
+pub(crate) struct Failure {
+    pub(crate) error: Error,
+    /// Whatever the error says, another try would not help.
+    pub(crate) is_final: bool,
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self { error, is_final: false }
+    }
 }
 
 impl Answer {
     /// The object in the body of a 2xx. An answer that holds none is an error, and final: the API did the work.
     pub(crate) fn object<T: Read>(&self) -> Result<T, Error> {
-        read::object(&self.body).ok_or_else(|| self.unusable())
+        self.body.as_deref().and_then(read::object).ok_or_else(|| self.unusable())
     }
 
     /// The ask that was asked for. Another one is an error, because its answer must never count for this one.
@@ -127,9 +144,10 @@ impl Answer {
 
     /// The answer to a raw request. A body that is there must be JSON.
     pub(crate) fn raw(&self) -> Result<RawResponse, Error> {
-        let json = match self.body.as_slice() {
-            [] => Value::Null,
-            body => serde_json::from_slice(body).map_err(|_| self.unusable())?,
+        let json = match self.body.as_deref() {
+            Some([]) => Value::Null,
+            Some(body) => serde_json::from_slice(body).map_err(|_| self.unusable())?,
+            None => return Err(self.unusable()),
         };
         let text = |value: &HeaderValue| String::from_utf8_lossy(value.as_bytes()).into_owned();
         let headers = self.headers.iter().map(|(name, value)| (name.to_string(), text(value))).collect();
@@ -168,18 +186,19 @@ impl Answer {
 
 impl Core {
     /// Sends one request and reads its answer, all within the time limit.
-    pub(crate) async fn exchange(&self, call: &Call) -> Result<Answer, Error> {
+    pub(crate) async fn exchange(&self, call: &Call) -> Result<Answer, Failure> {
         let request = self.request(call)?;
         let limit = call.timeout.unwrap_or(self.timeout);
         let answer = match tokio::time::timeout(limit, self.round_trip(request)).await {
             Ok(Ok(answer)) => answer,
-            Ok(Err(error)) => return Err(self.no_answer(reason_of(&error))),
-            Err(_) => return Err(self.no_answer(TIMEOUT)),
+            Ok(Err(error)) => return Err(self.no_answer(reason_of(&error)).into()),
+            Err(_) => return Err(self.no_answer(TIMEOUT).into()),
         };
-        match answer.status {
-            200..=299 => Ok(answer),
-            300..=399 => Err(self.no_answer(REDIRECT)),
-            _ => Err(answer.error(problem_in(&answer.body))),
+        match (answer.status, &answer.body) {
+            (300..=399, _) => Err(self.no_answer(REDIRECT).into()),
+            (_, None) => Err(Failure { error: answer.unusable(), is_final: true }),
+            (200..=299, _) => Ok(answer),
+            (_, Some(body)) => Err(answer.error(problem_in(body)).into()),
         }
     }
 
@@ -199,18 +218,37 @@ impl Core {
     }
 
     async fn round_trip(&self, request: reqwest::Request) -> Result<Answer, reqwest::Error> {
-        let response = self.http.execute(request).await?;
+        let mut response = self.http.execute(request).await?;
         let status = response.status();
         if status.is_redirection() {
-            return Ok(Answer { status: status.as_u16(), headers: HeaderMap::new(), body: Vec::new() }); // whatever its body does
+            return Ok(Answer { status: status.as_u16(), headers: HeaderMap::new(), body: None }); // whatever its body does
         }
-        let headers = response.headers().clone();
-        Ok(Answer { status: status.as_u16(), headers, body: response.bytes().await?.into() })
+        let headers = std::mem::take(response.headers_mut());
+        let body = body_of(&mut response, is_packed(&headers)).await?;
+        Ok(Answer { status: status.as_u16(), headers, body })
     }
 
     fn no_answer(&self, reason: impl Into<String>) -> Error {
         Error::Network(NetworkError { url: self.origin.clone(), reason: reason.into() })
     }
+}
+
+/// Reads the body, or gives `None` as soon as it is known to be too large or packed.
+async fn body_of(response: &mut reqwest::Response, is_packed: bool) -> Result<Option<Vec<u8>>, reqwest::Error> {
+    let mut body = Vec::new();
+    while let Some(part) = response.chunk().await? {
+        if is_packed && !part.is_empty() || body.len() + part.len() > LARGEST_BODY {
+            return Ok(None);
+        }
+        body.extend_from_slice(&part);
+    }
+    Ok(Some(body))
+}
+
+fn is_packed(headers: &HeaderMap) -> bool {
+    let is_plain =
+        |encoding: &HeaderValue| encoding.is_empty() || encoding.as_bytes().eq_ignore_ascii_case(b"identity");
+    !headers.get_all(CONTENT_ENCODING).iter().all(is_plain)
 }
 
 /// Puts a failed exchange in a few words: the innermost error, which names what went wrong on the connection. The outer
@@ -228,10 +266,10 @@ fn reason_of(error: &reqwest::Error) -> String {
     innermost.map_or_else(|| "connection failed".to_owned(), ToString::to_string)
 }
 
-/// The problem in the body of an answer: an object with a code and a title. A field of another type is passed over.
+/// The problem in the body of an answer: an object with a code that says something and a title. A field of another type is passed over.
 fn problem_in(body: &[u8]) -> Option<Box<Problem>> {
     let value: Value = serde_json::from_slice(body).ok()?;
-    if !(value.get("code")?.is_string() && value.get("title")?.is_string()) {
+    if value.get("code")?.as_str()?.is_empty() || !value.get("title")?.is_string() {
         return None;
     }
     read::passing_over(value).map(Box::new)
@@ -389,6 +427,7 @@ mod tests {
             json!({"code": "x"}),
             json!({"code": 1, "title": "X"}),
             json!({"code": "x", "title": null}),
+            json!({"code": "", "title": "X"}),
             json!(["code", "title"]),
             json!("code"),
         ] {

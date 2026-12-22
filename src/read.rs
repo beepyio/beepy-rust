@@ -115,8 +115,14 @@ impl Read for i64 {
     }
 
     fn read(value: Value, _: &mut bool) -> Option<Self> {
-        value.as_i64()
+        value.as_i64().or_else(|| written_as_fraction(&value))
     }
+}
+
+/// A whole number may be written as `3.0`. One that is out of range is no number here.
+fn written_as_fraction(value: &Value) -> Option<i64> {
+    let number = value.as_f64().filter(|number| number.fract() == 0.0)?;
+    format!("{number:.0}").parse().ok()
 }
 
 impl Read for bool {
@@ -216,6 +222,27 @@ mod tests {
         for body in ["", "null", "[]", "\"text\"", "{} {}", r#"{"id":1}"#, r#"{"tags":"x"}"#, r#"{"dry_run":"no"}"#] {
             assert_eq!(object::<Ask>(body.as_bytes()), None, "{body}");
         }
+    }
+
+    #[test]
+    fn a_whole_number_may_be_written_as_a_fraction() {
+        for (text, number) in [
+            ("3", 3),
+            ("3.0", 3),
+            ("-3.00", -3),
+            ("-0.0", 0),
+            ("3e2", 300),
+            ("9223372036854775807", i64::MAX),
+            ("-9223372036854775808.0", i64::MIN),
+        ] {
+            let post: Post = object(format!(r#"{{"revision":{text}}}"#).as_bytes()).unwrap();
+            assert_eq!(post.revision, number, "{text}");
+        }
+        for text in ["3.5", "-0.1", "9223372036854775808", "9223372036854775808.0", "1e300", "\"3\"", "true"] {
+            assert_eq!(object::<Post>(format!(r#"{{"revision":{text}}}"#).as_bytes()), None, "{text}");
+        }
+        let ask: Ask = object(br#"{"metadata":{"a":3.0}}"#).unwrap();
+        assert_eq!(json!(ask.metadata).to_string(), r#"{"a":3.0}"#); // free data stays as it came
     }
 
     #[test]

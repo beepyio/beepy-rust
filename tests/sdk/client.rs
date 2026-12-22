@@ -62,6 +62,23 @@ fn no_error_quotes_a_key_or_an_address() {
 }
 
 #[test]
+fn no_error_about_an_option_quotes_a_good_key() {
+    let builder = || Beepy::builder(KEY);
+    for builder in [
+        builder().timeout(Duration::ZERO),
+        builder().user_agent("my-app\n"),
+        builder().base_url("http://api.example.invalid"),
+        builder().base_url(KEY),
+        builder().base_url(&format!("https://{KEY}@api.example.invalid")),
+        builder().user_agent(&format!("{KEY}\n")),
+    ] {
+        let error = builder.build().unwrap_err();
+        assert!(matches!(error, Error::Config(_)));
+        assert!(!format!("{error:?} {error:#?} {error}").contains(KEY), "{error:?}");
+    }
+}
+
+#[test]
 fn options_a_request_cannot_use_are_refused() {
     config_error(Beepy::builder(KEY).timeout(Duration::ZERO).build());
     for product in [" ", "my-app\r\nx-other: 1", "my-app\t1", "my-app\u{7f}"] {
