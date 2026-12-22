@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/beepy-rust-lockup-color-on-dark.svg">
-    <img alt="beepy. and the Rust logo" src=".github/assets/beepy-rust-lockup-color-on-light.svg" width="360">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/beepyio/beepy-rust/main/.github/assets/beepy-rust-banner-dark.svg">
+    <img alt="beepy. and the Rust logo, then the command cargo add beepy" src="https://raw.githubusercontent.com/beepyio/beepy-rust/main/.github/assets/beepy-rust-banner-light.svg" width="560">
   </picture>
 </p>
 
@@ -10,12 +10,120 @@
   Send posts and asks to yourself and your team in the Beepy mobile app.
 </p>
 
+<!-- NOT RELEASED YET. At 0.1.0: delete from this line to the line "AT 0.1.0:", both included, and the closing mark after the links. -->
+<p align="center">
+  <a href="https://github.com/beepyio/beepy-rust/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-545B65?style=flat-square&labelColor=13253D"></a>
+</p>
+
+<p align="center">
+  <a href="https://docs.beepy.io/api">API reference</a> ·
+  <a href="https://app.beepy.io">Web dashboard</a> ·
+  <a href="https://beepy.io/support">Support</a>
+</p>
+
 > **Not released yet.** The Beepy SDK for Rust is in development and there is no package to install. Until then, use the
 > [Beepy API](https://docs.beepy.io/api) directly.
 
-## Docs and help
+<!-- AT 0.1.0:
+<p align="center">
+  <a href="https://crates.io/crates/beepy"><img alt="crates.io version" src="https://img.shields.io/crates/v/beepy?label=crates.io&color=264D83&style=flat-square&labelColor=13253D"></a>
+  <a href="https://github.com/beepyio/beepy-rust/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/beepyio/beepy-rust/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/beepyio/beepy-rust/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-545B65?style=flat-square&labelColor=13253D"></a>
+</p>
 
-- **Docs:** [API reference](https://docs.beepy.io/api)
-- **Help:** [Beepy support](https://beepy.io/support) for your account or delivery.
-- **Security:** report problems privately, as [`SECURITY.md`](SECURITY.md) describes.
-- **License:** [MIT](LICENSE). Rust logo by the Rust Foundation, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Not affiliated with Beepy.
+<p align="center">
+  <a href="https://docs.beepy.io/sdks/rust">Docs</a> ·
+  <a href="https://docs.beepy.io/api">API reference</a> ·
+  <a href="https://app.beepy.io">Web dashboard</a> ·
+  <a href="https://beepy.io/support">Support</a>
+</p>
+-->
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/beepyio/beepy-rust/main/.github/assets/beepy-sdk-ask-story-dark.png">
+    <img alt="An ask in Beepy: Ship v2.4.1 to production? Approve: approved by Dana Whitfield after 42s, the deploy runs. Deny: denied by Dana Whitfield after 1m 5s, nothing is deployed." src="https://raw.githubusercontent.com/beepyio/beepy-rust/main/.github/assets/beepy-sdk-ask-story-light.png" width="584">
+  </picture>
+</p>
+
+## Install
+
+```sh
+cargo add beepy
+cargo add tokio --features macros,rt-multi-thread
+```
+
+You need Rust 1.96 or newer and the **Beepy mobile app** on your phone. The SDK is async: the examples run on Tokio.
+
+## API key
+
+Make a key in the [web dashboard](https://app.beepy.io), in the channel's settings under **Credentials**. Keep it in the environment variable `BEEPY_API_KEY`, never in code.
+
+```rust
+use beepy::{AskCreate, AskOption, AskQuestion, Beepy, PostCreate, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions, Webhook, WebhookHeaders};
+use std::time::Duration;
+
+let beepy = Beepy::from_env()?;
+```
+
+## First post
+
+```rust
+let post = beepy.posts().create(PostCreate::new("Deploy finished").text("api v2.4.1 is live")).await?;
+```
+
+It reaches your Beepy workspace, not your own app's users. A key for several channels also needs the channel's ID.
+
+## Ask and wait for the answer
+
+```rust
+let ask = AskCreate::new("Ship v2.4.1 to production?", vec![AskQuestion::new("confirm")
+    .option(AskOption::new("approve", "Approve").recommended(true))
+    .option(AskOption::new("deny", "Deny"))])
+    .kind("deploy")
+    .expires_in(600);
+let result = beepy.asks().create_and_wait(ask, WaitOptions::new().timeout(Duration::from_secs(600))).await?;
+if result.approved() { /* deploy */ }
+```
+
+`approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false.
+
+## Report a run
+
+Report a job's progress, from start to end.
+
+```rust
+let run = beepy.runs().start(RunStart::new("backup:2026-12-22", "Nightly backup").step_count(3)).await?;
+beepy.runs().update(&run.id, RunUpdate::new().step_index(2).step_label("Upload")).await?;
+beepy.runs().end(&run.id, RunEnd::new(RunResult::Succeeded)).await?;
+```
+
+## Check a webhook signature
+
+Beepy signs every webhook event. Check the raw body before you parse it.
+
+```rust
+let event = Webhook::new(&secret)?.verify(&raw_body, &WebhookHeaders { id, timestamp, signature })?;
+```
+
+## Errors and retries
+
+Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once.
+
+```rust
+match beepy.posts().create(PostCreate::new("Deploy finished")).await {
+    Ok(post) => println!("{}", post.id),
+    Err(beepy::Error::Api(error)) if error.code == "validation_failed" => eprintln!("{:?}", error.problem),
+    Err(error) => return Err(error.into()),
+}
+```
+
+## Versions and support
+
+Rust 1.96 and newer. An old version is dropped only in a minor release. While the version starts with 0, a minor release may also change a name; the changelog says when.
+
+- **Docs:** [Rust](https://docs.beepy.io/sdks/rust) · [API reference](https://docs.beepy.io/api) · [Webhooks](https://docs.beepy.io/api/webhooks)
+- **Help:** [Beepy support](https://beepy.io/support) for your account or delivery; [issues](https://github.com/beepyio/beepy-rust/issues) for a bug in this SDK.
+- **Security:** report problems privately, as [`SECURITY.md`](https://github.com/beepyio/beepy-rust/blob/main/SECURITY.md) describes.
+- **Privacy and terms:** [Privacy Policy](https://beepy.io/privacy) · [Terms of Service](https://beepy.io/terms)
+- **License:** [MIT](https://github.com/beepyio/beepy-rust/blob/main/LICENSE). The Beepy name and logos are trademarks of Joystery Ltd and are not covered by it. Rust logo by the Rust Foundation, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Not affiliated with Beepy.
