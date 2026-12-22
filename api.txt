@@ -1,0 +1,574 @@
+#[non_exhaustive] struct AnswerValue: Clone + Debug + Eq + PartialEq + Serialize
+field AnswerValue.options: Option<Vec<String>>
+field AnswerValue.text: Option<String>
+fn AnswerValue::new() -> Self
+fn AnswerValue::options(self, options: impl IntoIterator<Item = impl Into<String>>) -> Self
+fn AnswerValue::text(self, text: impl Into<String>) -> Self
+#[non_exhaustive] struct ApiError: Clone + Debug + Display + Error + PartialEq
+field ApiError.code: String
+field ApiError.problem: Option<Box<Problem>>
+field ApiError.request_id: Option<String>
+field ApiError.retry_after_s: Option<i64>
+field ApiError.status: i64
+#[non_exhaustive] struct Ask: Clone + Debug + PartialEq + Serialize
+field Ask.answer: Option<AskAnswer>
+field Ask.callback_endpoint_id: Option<String>
+field Ask.cancelled_at: Option<String>
+field Ask.cancelled_by: Option<String>
+field Ask.channel_id: Option<String>
+field Ask.connection_id: Option<String>
+field Ask.created_at: String
+field Ask.dry_run: Option<bool>
+field Ask.escalation: Option<AskEscalation>
+field Ask.expires_at: String
+field Ask.extra: Map<String, Value>
+field Ask.id: String
+field Ask.ignored_tags: Option<Vec<IgnoredTag>>
+field Ask.kind: String
+field Ask.metadata: Option<Map<String, Value>>
+field Ask.post_id: String
+field Ask.questions: Vec<AskQuestion>
+field Ask.ref_: Option<String>
+field Ask.replayed: bool
+field Ask.retry_after_s: Option<i64>
+field Ask.status: AskStatus
+field Ask.tags: Vec<String>
+field Ask.text: Option<String>
+field Ask.title: String
+field Ask.tone: Tone
+fn Ask::approved(&self) -> bool
+fn Ask::approved_with(&self, question: &str, option: &str) -> bool
+#[non_exhaustive] struct AskAnswer: Clone + Debug + Eq + PartialEq + Serialize
+field AskAnswer.answered_as: Option<String>
+field AskAnswer.answered_at: String
+field AskAnswer.answered_by: Option<PersonName>
+field AskAnswer.answers: BTreeMap<String, AnswerValue>
+field AskAnswer.source: Option<String>
+#[non_exhaustive] struct AskCreate: Clone + Debug + PartialEq + Serialize
+field AskCreate.body: Option<Value>
+field AskCreate.body_type: Option<BodyType>
+field AskCreate.callback_endpoint_id: Option<String>
+field AskCreate.channel_id: Option<String>
+field AskCreate.event: Option<String>
+field AskCreate.expires_in: Option<i64>
+field AskCreate.kind: Option<String>
+field AskCreate.language: Option<String>
+field AskCreate.metadata: Option<Map<String, Value>>
+field AskCreate.priority: Option<Priority>
+field AskCreate.questions: Vec<AskQuestion>
+field AskCreate.ref_: Option<String>
+field AskCreate.tags: Option<Vec<String>>
+field AskCreate.test_outcome: Option<TestOutcome>
+field AskCreate.text: Option<String>
+field AskCreate.title: String
+field AskCreate.tone: Option<Tone>
+field AskCreate.url: Option<String>
+fn AskCreate::body(self, body: impl Into<Value>) -> Self
+fn AskCreate::body_type(self, body_type: BodyType) -> Self
+fn AskCreate::callback_endpoint_id(self, callback_endpoint_id: impl Into<String>) -> Self
+fn AskCreate::channel_id(self, channel_id: impl Into<String>) -> Self
+fn AskCreate::event(self, event: impl Into<String>) -> Self
+fn AskCreate::expires_in(self, expires_in: i64) -> Self
+fn AskCreate::idempotency_key(self, key: impl Into<String>) -> Self
+fn AskCreate::kind(self, kind: impl Into<String>) -> Self
+fn AskCreate::language(self, language: impl Into<String>) -> Self
+fn AskCreate::metadata(self, metadata: Map<String, Value>) -> Self
+fn AskCreate::new(title: impl Into<String>, questions: impl IntoIterator<Item = AskQuestion>) -> Self
+fn AskCreate::priority(self, priority: Priority) -> Self
+fn AskCreate::ref_(self, ref_: impl Into<String>) -> Self
+fn AskCreate::tags(self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self
+fn AskCreate::test_outcome(self, test_outcome: TestOutcome) -> Self
+fn AskCreate::text(self, text: impl Into<String>) -> Self
+fn AskCreate::tone(self, tone: Tone) -> Self
+fn AskCreate::url(self, url: impl Into<String>) -> Self
+#[non_exhaustive] struct AskEscalation: Clone + Debug + Eq + PartialEq + Serialize
+field AskEscalation.escalated_at: Option<String>
+field AskEscalation.stand_in_notified_at: Option<String>
+field AskEscalation.stand_in_skipped_reason: Option<String>
+field AskEscalation.step: String
+#[non_exhaustive] struct AskListParams: Clone + Debug + PartialEq + Serialize
+field AskListParams.channel_id: Option<String>
+field AskListParams.cursor: Option<String>
+field AskListParams.limit: Option<i64>
+field AskListParams.ref_: Option<String>
+field AskListParams.status: Option<AskStatus>
+fn AskListParams::channel_id(self, channel_id: impl Into<String>) -> Self
+fn AskListParams::cursor(self, cursor: impl Into<String>) -> Self
+fn AskListParams::limit(self, limit: i64) -> Self
+fn AskListParams::new() -> Self
+fn AskListParams::ref_(self, ref_: impl Into<String>) -> Self
+fn AskListParams::status(self, status: AskStatus) -> Self
+#[non_exhaustive] struct AskOption: Clone + Debug + Eq + PartialEq + Serialize
+field AskOption.description: Option<String>
+field AskOption.key: String
+field AskOption.label: String
+field AskOption.recommended: Option<bool>
+fn AskOption::description(self, description: impl Into<String>) -> Self
+fn AskOption::new(key: impl Into<String>, label: impl Into<String>) -> Self
+fn AskOption::recommended(self, recommended: bool) -> Self
+#[non_exhaustive] struct AskQuestion: Clone + Debug + Eq + PartialEq + Serialize
+field AskQuestion.allow_text: Option<bool>
+field AskQuestion.key: String
+field AskQuestion.multi: Option<bool>
+field AskQuestion.options: Option<Vec<AskOption>>
+field AskQuestion.text: Option<String>
+fn AskQuestion::allow_text(self, allow_text: bool) -> Self
+fn AskQuestion::multi(self, multi: bool) -> Self
+fn AskQuestion::new(key: impl Into<String>) -> Self
+fn AskQuestion::option(self, option: AskOption) -> Self
+fn AskQuestion::text(self, text: impl Into<String>) -> Self
+#[non_exhaustive] enum AskStatus: Clone + Debug + Eq + From<&str> + Hash + PartialEq + Serialize
+variant AskStatus::Answered
+variant AskStatus::Cancelled
+variant AskStatus::Expired
+variant AskStatus::Pending
+variant AskStatus::Unknown(String)
+fn AskStatus::as_str(&self) -> &str
+struct resources::Asks: Clone + Debug
+async fn resources::Asks::cancel(&self, ask_id: &str) -> Result<Ask, Error>
+async fn resources::Asks::create(&self, ask: AskCreate) -> Result<Ask, Error>
+async fn resources::Asks::create_and_wait(&self, ask: AskCreate, options: WaitOptions) -> Result<WaitResult, Error>
+async fn resources::Asks::get(&self, ask_id: &str) -> Result<Ask, Error>
+async fn resources::Asks::list(&self, params: AskListParams) -> Result<Page<Ask>, Error>
+async fn resources::Asks::wait(&self, ask_id: &str) -> Result<Ask, Error>
+async fn resources::Asks::wait_for_answer(&self, ask_id: &str, options: WaitOptions) -> Result<WaitResult, Error>
+struct Beepy: Clone + Debug
+fn Beepy::asks(&self) -> Asks
+fn Beepy::builder(api_key: impl Into<String>) -> BeepyBuilder
+fn Beepy::channels(&self) -> Channels
+fn Beepy::from_env() -> Result<Self, Error>
+fn Beepy::key(&self) -> Key
+fn Beepy::new(api_key: impl Into<String>) -> Result<Self, Error>
+fn Beepy::posts(&self) -> Posts
+async fn Beepy::request(&self, method: &str, path: &str, request: RawRequest) -> Result<RawResponse, Error>
+fn Beepy::runs(&self) -> Runs
+struct BeepyBuilder: Debug
+fn BeepyBuilder::base_url(self, address: &str) -> Self
+fn BeepyBuilder::build(self) -> Result<Beepy, Error>
+fn BeepyBuilder::max_tries(self, tries: u32) -> Self
+fn BeepyBuilder::on_retry(self, hear: impl Fn(&Error, Duration, u32) + Send + Sync + 'static) -> Self
+fn BeepyBuilder::timeout(self, limit: Duration) -> Self
+fn BeepyBuilder::user_agent(self, product: &str) -> Self
+#[non_exhaustive] struct BodySummary: Clone + Debug + Eq + PartialEq + Serialize
+field BodySummary.bytes: i64
+field BodySummary.invalid: Option<bool>
+field BodySummary.keys: Option<i64>
+field BodySummary.language: Option<String>
+field BodySummary.lines: Option<i64>
+field BodySummary.rows: Option<i64>
+field BodySummary.type_: BodyType
+#[non_exhaustive] enum BodyType: Clone + Debug + Eq + From<&str> + Hash + PartialEq + Serialize
+variant BodyType::Code
+variant BodyType::Csv
+variant BodyType::Diff
+variant BodyType::Form
+variant BodyType::Json
+variant BodyType::Log
+variant BodyType::Markdown
+variant BodyType::Ndjson
+variant BodyType::Text
+variant BodyType::Unknown(String)
+variant BodyType::Xml
+fn BodyType::as_str(&self) -> &str
+#[non_exhaustive] struct Channel: Clone + Debug + PartialEq + Serialize
+field Channel.code: String
+field Channel.created_at: String
+field Channel.description: Option<String>
+field Channel.extra: Map<String, Value>
+field Channel.id: String
+field Channel.name: String
+field Channel.paused: Option<Pause>
+field Channel.recipients: String
+field Channel.type_: ChannelType
+#[non_exhaustive] struct ChannelListParams: Clone + Debug + PartialEq + Serialize
+field ChannelListParams.cursor: Option<String>
+field ChannelListParams.limit: Option<i64>
+field ChannelListParams.type_: Option<ChannelType>
+fn ChannelListParams::cursor(self, cursor: impl Into<String>) -> Self
+fn ChannelListParams::limit(self, limit: i64) -> Self
+fn ChannelListParams::new() -> Self
+fn ChannelListParams::type_(self, type_: ChannelType) -> Self
+#[non_exhaustive] enum ChannelType: Clone + Debug + Eq + From<&str> + Hash + PartialEq + Serialize
+variant ChannelType::Agent
+variant ChannelType::Api
+variant ChannelType::App
+variant ChannelType::Connect
+variant ChannelType::Email
+variant ChannelType::Form
+variant ChannelType::Unknown(String)
+variant ChannelType::Webhook
+fn ChannelType::as_str(&self) -> &str
+struct resources::Channels: Clone + Debug
+async fn resources::Channels::get(&self, channel_id: &str) -> Result<Channel, Error>
+async fn resources::Channels::list(&self, params: ChannelListParams) -> Result<Page<Channel>, Error>
+#[non_exhaustive] struct ConfigError: Clone + Debug + Display + Eq + Error + PartialEq
+#[non_exhaustive] enum Error: Clone + Debug + Display + Error + PartialEq
+variant Error::Api(ApiError)
+variant Error::Config(ConfigError)
+variant Error::Network(NetworkError)
+variant Error::Webhook(WebhookError)
+#[non_exhaustive] struct FieldError: Clone + Debug + Eq + PartialEq + Serialize
+field FieldError.code: String
+field FieldError.field: String
+field FieldError.message: String
+#[non_exhaustive] struct IgnoredTag: Clone + Debug + Eq + PartialEq + Serialize
+field IgnoredTag.reason: String
+field IgnoredTag.tag: Option<String>
+struct resources::Key: Clone + Debug
+async fn resources::Key::get(&self) -> Result<KeyInfo, Error>
+async fn resources::Key::revoke(&self) -> Result<(), Error>
+#[non_exhaustive] struct KeyApp: Clone + Debug + Eq + PartialEq + Serialize
+field KeyApp.id: String
+field KeyApp.mode: String
+field KeyApp.name: String
+field KeyApp.status: String
+#[non_exhaustive] struct KeyChannel: Clone + Debug + Eq + PartialEq + Serialize
+field KeyChannel.id: String
+field KeyChannel.name: String
+#[non_exhaustive] struct KeyInfo: Clone + Debug + PartialEq + Serialize
+field KeyInfo.app: Option<KeyApp>
+field KeyInfo.channel_access: Option<String>
+field KeyInfo.channels: Option<Vec<KeyChannel>>
+field KeyInfo.default_channel: Option<KeyChannel>
+field KeyInfo.expires_at: Option<String>
+field KeyInfo.extra: Map<String, Value>
+field KeyInfo.id: String
+field KeyInfo.kind: String
+field KeyInfo.last4: String
+field KeyInfo.maker: Option<KeyMaker>
+field KeyInfo.mode: Option<KeyMode>
+field KeyInfo.name: String
+field KeyInfo.origin: Option<String>
+field KeyInfo.prefix: String
+field KeyInfo.rate_limit_per_minute: Option<i64>
+field KeyInfo.reached_channels: Option<Vec<KeyReachedChannel>>
+field KeyInfo.reached_count: Option<i64>
+field KeyInfo.scopes: Vec<String>
+field KeyInfo.usage: Option<Vec<UsageLine>>
+field KeyInfo.workspace: Option<KeyWorkspace>
+#[non_exhaustive] struct KeyMaker: Clone + Debug + Eq + PartialEq + Serialize
+field KeyMaker.email: Option<String>
+field KeyMaker.id: String
+field KeyMaker.name: Option<String>
+#[non_exhaustive] enum KeyMode: Clone + Debug + Eq + From<&str> + Hash + PartialEq + Serialize
+variant KeyMode::Live
+variant KeyMode::Test
+variant KeyMode::Unknown(String)
+fn KeyMode::as_str(&self) -> &str
+#[non_exhaustive] struct KeyReachedChannel: Clone + Debug + Eq + PartialEq + Serialize
+field KeyReachedChannel.default: bool
+field KeyReachedChannel.id: String
+field KeyReachedChannel.name: String
+field KeyReachedChannel.recipients: String
+#[non_exhaustive] struct KeyWorkspace: Clone + Debug + Eq + PartialEq + Serialize
+field KeyWorkspace.id: String
+field KeyWorkspace.name: String
+field KeyWorkspace.plan_key: Option<String>
+#[non_exhaustive] struct NetworkError: Clone + Debug + Display + Eq + Error + PartialEq
+field NetworkError.reason: String
+field NetworkError.url: String
+#[non_exhaustive] struct Page<T>: Clone + Debug + PartialEq + Serialize
+field Page.data: Vec<T>
+field Page.extra: Map<String, Value>
+field Page.next_cursor: Option<String>
+#[non_exhaustive] struct Pause: Clone + Debug + Eq + PartialEq + Serialize
+field Pause.at: String
+field Pause.reason: String
+field Pause.until: Option<String>
+#[non_exhaustive] struct PersonName: Clone + Debug + Eq + PartialEq + Serialize
+field PersonName.first_name: String
+field PersonName.last_name: String
+field PersonName.user_id: Option<String>
+#[non_exhaustive] struct Post: Clone + Debug + PartialEq + Serialize
+field Post.ask_id: Option<String>
+field Post.body_summary: Option<BodySummary>
+field Post.channel_id: Option<String>
+field Post.collapse_key: Option<String>
+field Post.connection_id: Option<String>
+field Post.created_at: String
+field Post.dry_run: Option<bool>
+field Post.event: Option<String>
+field Post.expires_at: String
+field Post.extra: Map<String, Value>
+field Post.id: String
+field Post.is_test: Option<bool>
+field Post.links: Vec<PostLink>
+field Post.priority: Priority
+field Post.resolved_at: Option<String>
+field Post.resolved_by: Option<Sender>
+field Post.revision: i64
+field Post.run_id: Option<String>
+field Post.sender: Sender
+field Post.status: PostStatus
+field Post.tags: Vec<String>
+field Post.text: Option<String>
+field Post.title: String
+field Post.tone: Tone
+field Post.updated_at: String
+field Post.url: Option<String>
+#[non_exhaustive] struct PostCreate: Clone + Debug + PartialEq + Serialize
+field PostCreate.body: Option<Value>
+field PostCreate.body_type: Option<BodyType>
+field PostCreate.channel_id: Option<String>
+field PostCreate.collapse_key: Option<String>
+field PostCreate.event: Option<String>
+field PostCreate.expires_in: Option<i64>
+field PostCreate.language: Option<String>
+field PostCreate.links: Option<Vec<PostLinkInput>>
+field PostCreate.priority: Option<Priority>
+field PostCreate.tags: Option<Vec<String>>
+field PostCreate.text: Option<String>
+field PostCreate.title: String
+field PostCreate.tone: Option<Tone>
+field PostCreate.url: Option<String>
+fn PostCreate::body(self, body: impl Into<Value>) -> Self
+fn PostCreate::body_type(self, body_type: BodyType) -> Self
+fn PostCreate::channel_id(self, channel_id: impl Into<String>) -> Self
+fn PostCreate::collapse_key(self, collapse_key: impl Into<String>) -> Self
+fn PostCreate::event(self, event: impl Into<String>) -> Self
+fn PostCreate::expires_in(self, expires_in: i64) -> Self
+fn PostCreate::idempotency_key(self, key: impl Into<String>) -> Self
+fn PostCreate::language(self, language: impl Into<String>) -> Self
+fn PostCreate::links(self, links: impl IntoIterator<Item = PostLinkInput>) -> Self
+fn PostCreate::new(title: impl Into<String>) -> Self
+fn PostCreate::priority(self, priority: Priority) -> Self
+fn PostCreate::tags(self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self
+fn PostCreate::text(self, text: impl Into<String>) -> Self
+fn PostCreate::tone(self, tone: Tone) -> Self
+fn PostCreate::url(self, url: impl Into<String>) -> Self
+#[non_exhaustive] struct PostLink: Clone + Debug + Eq + PartialEq + Serialize
+field PostLink.file_name: Option<String>
+field PostLink.host: String
+field PostLink.kind: String
+field PostLink.label: Option<String>
+field PostLink.url: String
+#[non_exhaustive] struct PostLinkInput: Clone + Debug + PartialEq + Serialize
+field PostLinkInput.file_name: Option<String>
+field PostLinkInput.kind: Option<String>
+field PostLinkInput.label: Option<String>
+field PostLinkInput.url: String
+fn PostLinkInput::file_name(self, file_name: impl Into<String>) -> Self
+fn PostLinkInput::kind(self, kind: impl Into<String>) -> Self
+fn PostLinkInput::label(self, label: impl Into<String>) -> Self
+fn PostLinkInput::new(url: impl Into<String>) -> Self
+#[non_exhaustive] struct PostListParams: Clone + Debug + PartialEq + Serialize
+field PostListParams.channel_id: Option<String>
+field PostListParams.collapse_key: Option<String>
+field PostListParams.cursor: Option<String>
+field PostListParams.limit: Option<i64>
+field PostListParams.sender: Option<String>
+field PostListParams.status: Option<PostStatus>
+field PostListParams.tag: Option<Vec<String>>
+field PostListParams.tone: Option<Tone>
+fn PostListParams::channel_id(self, channel_id: impl Into<String>) -> Self
+fn PostListParams::collapse_key(self, collapse_key: impl Into<String>) -> Self
+fn PostListParams::cursor(self, cursor: impl Into<String>) -> Self
+fn PostListParams::limit(self, limit: i64) -> Self
+fn PostListParams::new() -> Self
+fn PostListParams::sender(self, sender: impl Into<String>) -> Self
+fn PostListParams::status(self, status: PostStatus) -> Self
+fn PostListParams::tag(self, tag: impl IntoIterator<Item = impl Into<String>>) -> Self
+fn PostListParams::tone(self, tone: Tone) -> Self
+#[non_exhaustive] enum PostStatus: Clone + Debug + Eq + From<&str> + Hash + PartialEq + Serialize
+variant PostStatus::Open
+variant PostStatus::Resolved
+variant PostStatus::Unknown(String)
+fn PostStatus::as_str(&self) -> &str
+#[non_exhaustive] struct PostWriteResult: Clone + Debug + PartialEq + Serialize
+field PostWriteResult.ask_id: Option<String>
+field PostWriteResult.body_summary: Option<BodySummary>
+field PostWriteResult.channel_id: Option<String>
+field PostWriteResult.collapse_key: Option<String>
+field PostWriteResult.connection_id: Option<String>
+field PostWriteResult.created_at: String
+field PostWriteResult.dry_run: Option<bool>
+field PostWriteResult.event: Option<String>
+field PostWriteResult.expires_at: String
+field PostWriteResult.extra: Map<String, Value>
+field PostWriteResult.id: String
+field PostWriteResult.ignored_tags: Vec<IgnoredTag>
+field PostWriteResult.is_test: Option<bool>
+field PostWriteResult.links: Vec<PostLink>
+field PostWriteResult.outcome: String
+field PostWriteResult.priority: Priority
+field PostWriteResult.priority_applied: Option<Priority>
+field PostWriteResult.replayed: bool
+field PostWriteResult.resolved_at: Option<String>
+field PostWriteResult.resolved_by: Option<Sender>
+field PostWriteResult.revision: i64
+field PostWriteResult.run_id: Option<String>
+field PostWriteResult.sender: Sender
+field PostWriteResult.status: PostStatus
+field PostWriteResult.tags: Vec<String>
+field PostWriteResult.text: Option<String>
+field PostWriteResult.title: String
+field PostWriteResult.tone: Tone
+field PostWriteResult.updated_at: String
+field PostWriteResult.url: Option<String>
+struct resources::Posts: Clone + Debug
+async fn resources::Posts::create(&self, post: PostCreate) -> Result<PostWriteResult, Error>
+async fn resources::Posts::get(&self, post_id: &str) -> Result<Post, Error>
+async fn resources::Posts::list(&self, params: PostListParams) -> Result<Page<Post>, Error>
+async fn resources::Posts::resolve(&self, post_id: &str) -> Result<Post, Error>
+async fn resources::Posts::retract(&self, post_id: &str) -> Result<(), Error>
+#[non_exhaustive] enum Priority: Clone + Debug + Eq + From<&str> + Hash + PartialEq + Serialize
+variant Priority::Low
+variant Priority::Normal
+variant Priority::Unknown(String)
+variant Priority::Urgent
+fn Priority::as_str(&self) -> &str
+#[non_exhaustive] struct Problem: Clone + Debug + PartialEq + Serialize
+field Problem.ask: Option<Ask>
+field Problem.code: String
+field Problem.detail: Option<String>
+field Problem.errors: Option<Vec<FieldError>>
+field Problem.extra: Map<String, Value>
+field Problem.limit: Option<i64>
+field Problem.limit_key: Option<String>
+field Problem.request_id: String
+field Problem.resets_at: Option<String>
+field Problem.retry_after_s: Option<i64>
+field Problem.scope: Option<String>
+field Problem.status: i64
+field Problem.surface: Option<String>
+field Problem.title: String
+field Problem.type_: String
+field Problem.used: Option<i64>
+#[non_exhaustive] struct RawRequest: Clone + Debug + PartialEq
+field RawRequest.idempotency_key: Option<String>
+field RawRequest.json: Value
+field RawRequest.query: Vec<(String, String)>
+fn RawRequest::idempotency_key(self, key: impl Into<String>) -> Self
+fn RawRequest::json(self, json: impl Into<Value>) -> Self
+fn RawRequest::new() -> Self
+fn RawRequest::query(self, query: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Self
+#[non_exhaustive] struct RawResponse: Clone + Debug + PartialEq
+field RawResponse.headers: Vec<(String, String)>
+field RawResponse.json: Value
+field RawResponse.status: i64
+#[non_exhaustive] struct Run: Clone + Debug + PartialEq + Serialize
+field Run.channel_id: String
+field Run.dry_run: Option<bool>
+field Run.ended_at: Option<String>
+field Run.extra: Map<String, Value>
+field Run.id: String
+field Run.last_update_at: Option<String>
+field Run.post_id: String
+field Run.progress: Option<i64>
+field Run.replayed: bool
+field Run.result_text: Option<String>
+field Run.run_key: String
+field Run.seq: i64
+field Run.started_at: String
+field Run.status: RunStatus
+field Run.step_count: Option<i64>
+field Run.step_index: Option<i64>
+field Run.step_label: Option<String>
+field Run.title: String
+#[non_exhaustive] struct RunEnd: Clone + Debug + PartialEq + Serialize
+field RunEnd.body: Option<Value>
+field RunEnd.body_type: Option<BodyType>
+field RunEnd.language: Option<String>
+field RunEnd.result: RunResult
+field RunEnd.text: Option<String>
+field RunEnd.url: Option<String>
+fn RunEnd::body(self, body: impl Into<Value>) -> Self
+fn RunEnd::body_type(self, body_type: BodyType) -> Self
+fn RunEnd::idempotency_key(self, key: impl Into<String>) -> Self
+fn RunEnd::language(self, language: impl Into<String>) -> Self
+fn RunEnd::new(result: RunResult) -> Self
+fn RunEnd::text(self, text: impl Into<String>) -> Self
+fn RunEnd::url(self, url: impl Into<String>) -> Self
+#[non_exhaustive] enum RunResult: Clone + Debug + Eq + From<&str> + Hash + PartialEq + Serialize
+variant RunResult::Cancelled
+variant RunResult::Failed
+variant RunResult::Succeeded
+variant RunResult::Unknown(String)
+fn RunResult::as_str(&self) -> &str
+#[non_exhaustive] struct RunStart: Clone + Debug + PartialEq + Serialize
+field RunStart.channel_id: Option<String>
+field RunStart.priority: Option<Priority>
+field RunStart.run_key: String
+field RunStart.step_count: Option<i64>
+field RunStart.step_label: Option<String>
+field RunStart.text: Option<String>
+field RunStart.title: String
+field RunStart.url: Option<String>
+fn RunStart::channel_id(self, channel_id: impl Into<String>) -> Self
+fn RunStart::idempotency_key(self, key: impl Into<String>) -> Self
+fn RunStart::new(run_key: impl Into<String>, title: impl Into<String>) -> Self
+fn RunStart::priority(self, priority: Priority) -> Self
+fn RunStart::step_count(self, step_count: i64) -> Self
+fn RunStart::step_label(self, step_label: impl Into<String>) -> Self
+fn RunStart::text(self, text: impl Into<String>) -> Self
+fn RunStart::url(self, url: impl Into<String>) -> Self
+#[non_exhaustive] enum RunStatus: Clone + Debug + Eq + From<&str> + Hash + PartialEq + Serialize
+variant RunStatus::Cancelled
+variant RunStatus::Failed
+variant RunStatus::Running
+variant RunStatus::Stale
+variant RunStatus::Succeeded
+variant RunStatus::Unknown(String)
+fn RunStatus::as_str(&self) -> &str
+#[non_exhaustive] struct RunUpdate: Clone + Debug + PartialEq + Serialize
+field RunUpdate.progress: Option<i64>
+field RunUpdate.step_count: Option<i64>
+field RunUpdate.step_index: Option<i64>
+field RunUpdate.step_label: Option<String>
+field RunUpdate.text: Option<String>
+fn RunUpdate::new() -> Self
+fn RunUpdate::progress(self, progress: i64) -> Self
+fn RunUpdate::step_count(self, step_count: i64) -> Self
+fn RunUpdate::step_index(self, step_index: i64) -> Self
+fn RunUpdate::step_label(self, step_label: impl Into<String>) -> Self
+fn RunUpdate::text(self, text: impl Into<String>) -> Self
+struct resources::Runs: Clone + Debug
+async fn resources::Runs::end(&self, run: &str, end: RunEnd) -> Result<Run, Error>
+async fn resources::Runs::get(&self, run: &str) -> Result<Run, Error>
+async fn resources::Runs::heartbeat(&self, run: &str) -> Result<(), Error>
+async fn resources::Runs::start(&self, run: RunStart) -> Result<Run, Error>
+async fn resources::Runs::update(&self, run: &str, update: RunUpdate) -> Result<(), Error>
+#[non_exhaustive] struct Sender: Clone + Debug + Eq + PartialEq + Serialize
+field Sender.id: Option<String>
+field Sender.name: String
+field Sender.type_: String
+#[non_exhaustive] struct TestOutcome: Clone + Debug + PartialEq + Serialize
+field TestOutcome.after_s: Option<i64>
+field TestOutcome.answers: Option<BTreeMap<String, AnswerValue>>
+field TestOutcome.status: Option<String>
+fn TestOutcome::after_s(self, after_s: i64) -> Self
+fn TestOutcome::answers(self, answers: impl IntoIterator<Item = (impl Into<String>, AnswerValue)>) -> Self
+fn TestOutcome::new() -> Self
+fn TestOutcome::status(self, status: impl Into<String>) -> Self
+#[non_exhaustive] enum Tone: Clone + Debug + Eq + From<&str> + Hash + PartialEq + Serialize
+variant Tone::Error
+variant Tone::Info
+variant Tone::Neutral
+variant Tone::Success
+variant Tone::Unknown(String)
+variant Tone::Warning
+fn Tone::as_str(&self) -> &str
+#[non_exhaustive] struct UsageLine: Clone + Debug + Eq + PartialEq + Serialize
+field UsageLine.limit: Option<i64>
+field UsageLine.limit_key: String
+field UsageLine.resets_at: Option<String>
+field UsageLine.used: i64
+#[non_exhaustive] enum WaitEnd: Clone + Debug + Eq + From<&str> + Hash + PartialEq + Serialize
+variant WaitEnd::Answered
+variant WaitEnd::Cancelled
+variant WaitEnd::Expired
+variant WaitEnd::Open
+variant WaitEnd::Unknown(String)
+fn WaitEnd::as_str(&self) -> &str
+#[non_exhaustive] struct WaitOptions: Clone + Debug + Eq + PartialEq
+field WaitOptions.timeout: Option<Duration>
+fn WaitOptions::new() -> Self
+fn WaitOptions::timeout(self, limit: Duration) -> Self
+#[non_exhaustive] struct WaitResult: Clone + Debug + PartialEq + Serialize
+field WaitResult.ask: Ask
+field WaitResult.end: WaitEnd
+field WaitResult.replayed: bool
+fn WaitResult::approved(&self) -> bool
+fn WaitResult::approved_with(&self, question: &str, option: &str) -> bool
+#[non_exhaustive] struct WebhookError: Clone + Debug + Display + Eq + Error + PartialEq
+field WebhookError.reason: String
