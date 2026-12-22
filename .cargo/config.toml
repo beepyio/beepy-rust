@@ -1,0 +1,3 @@
+# Opens the hooks in src/kit.rs to the tests and the kit driver of this repository. A user's build never has them.
+[build]
+rustflags = ["--cfg", "beepy_kit"]

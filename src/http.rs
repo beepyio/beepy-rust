@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Joystery Ltd
+
+//! One request and its answer.
+
+use std::error::Error as _;
+use std::fmt::Write as _;
+use std::io;
+use std::time::Duration;
+
+use reqwest::Method;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::client::{Core, header_text};
+use crate::error::{REDIRECT, TIMEOUT};
+use crate::read::{self, Read};
+use crate::{ApiError, Error, NetworkError, Problem};
+
+/// One call of the API, whatever the number of its tries.
+pub(crate) struct Call {
+    method: Method,
+    /// From `/v1/`, percent-encoded, with its query.
+    path: String,
+    body: Option<Vec<u8>>,
+    idempotency_key: Option<HeaderValue>,
+    /// Of one try; `None` is the client's.
+    timeout: Option<Duration>,
+    /// Never tried again.
+    pub(crate) once: bool,
+}
+
+impl Call {
+    pub(crate) fn new(method: Method, path: impl Into<String>) -> Self {
+        Self { method, path: path.into(), body: None, idempotency_key: None, timeout: None, once: false }
+    }
+
+    /// Adds what a filter names to the query. The fields that are not set are not sent.
+    pub(crate) fn query(mut self, filters: &impl Serialize) -> Result<Self, Error> {
+        let Ok(Value::Object(filters)) = serde_json::to_value(filters) else {
+            return Err(Error::config("the filters cannot be written as a query"));
+        };
+        for (name, value) in filters {
+            match value {
+                Value::Array(items) => items.iter().for_each(|item| self.add_to_query(&name, item)),
+                value => self.add_to_query(&name, &value),
+            }
+        }
+        Ok(self)
+    }
+
+    fn add_to_query(&mut self, name: &str, value: &Value) {
+        self.path.push(if self.path.contains('?') { '&' } else { '?' });
+        push_encoded(&mut self.path, name);
+        self.path.push('=');
+        match value {
+            Value::String(text) => push_encoded(&mut self.path, text),
+            other => push_encoded(&mut self.path, &other.to_string()),
+        }
+    }
+
+    pub(crate) fn json(mut self, body: &impl Serialize) -> Result<Self, Error> {
+        let body = serde_json::to_vec(body)
+            .map_err(|error| Error::config(format!("the request cannot be written as JSON: {error}")))?;
+        self.body = Some(body);
+        Ok(self)
+    }
+
+    /// Sends the key of the caller as it is, or a new random one.
+    pub(crate) fn idempotent(mut self, key: Option<&str>) -> Result<Self, Error> {
+        let value = match key {
+            Some(key) => header_text(key).ok_or_else(|| {
+                Error::config("idempotency_key: the key is empty, only white space, or holds a control character")
+            }),
+            None => random_uuid().and_then(|key| header_text(&key)).ok_or_else(|| {
+                Error::config("idempotency_key: this platform gives no random numbers for a key, so set one")
+            }),
+        };
+        self.idempotency_key = Some(value?);
+        Ok(self)
+    }
+
+    /// Makes it one try with a time limit of its own.
+    pub(crate) fn once_within(mut self, limit: Duration) -> Self {
+        self.timeout = Some(limit);
+        self.once = true;
+        self
+    }
+}
+
+/// A whole HTTP answer; of a redirect, only the status.
+#[derive(Debug)]
+pub(crate) struct Answer {
+    pub(crate) status: u16,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    /// The object in the body of a 2xx. An answer that holds none is an error, and final: the API did the work.
+    pub(crate) fn object<T: Read>(self) -> Result<T, Error> {
+        read::object(&self.body).ok_or_else(|| self.into_error(None))
+    }
+
+    pub(crate) fn is_replayed(&self) -> bool {
+        self.header("idempotent-replayed") == Some("true")
+    }
+
+    /// The `Retry-After` header when it is a whole number.
+    pub(crate) fn retry_after_s(&self) -> Option<i64> {
+        self.header("retry-after").and_then(whole_number)
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name)?.to_str().ok()
+    }
+
+    fn into_error(self, problem: Option<Box<Problem>>) -> Error {
+        let request_id = self.header("x-request-id").filter(|id| !id.is_empty()).map(str::to_owned);
+        let in_problem = problem.as_deref();
+        Error::Api(ApiError {
+            status: self.status.into(),
+            code: in_problem.map_or_else(|| format!("http_{}", self.status), |p| p.code.clone()),
+            request_id: request_id
+                .or_else(|| in_problem.map(|p| p.request_id.clone()).filter(|request_id| !request_id.is_empty())),
+            retry_after_s: self
+                .retry_after_s()
+                .or_else(|| in_problem.and_then(|p| p.retry_after_s).filter(|&seconds| seconds >= 0)),
+            problem,
+        })
+    }
+}
+
+impl Core {
+    /// Sends one request and reads its answer, all within the time limit.
+    pub(crate) async fn exchange(&self, call: &Call) -> Result<Answer, Error> {
+        let request = self.request(call)?;
+        let limit = call.timeout.unwrap_or(self.timeout);
+        let answer = match tokio::time::timeout(limit, self.round_trip(request)).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(error)) => return Err(self.no_answer(reason_of(&error))),
+            Err(_) => return Err(self.no_answer(TIMEOUT)),
+        };
+        match answer.status {
+            200..=299 => Ok(answer),
+            300..=399 => Err(self.no_answer(REDIRECT)),
+            _ => {
+                let problem = problem_in(&answer.body);
+                Err(answer.into_error(problem))
+            }
+        }
+    }
+
+    fn request(&self, call: &Call) -> Result<reqwest::Request, Error> {
+        let mut request = self
+            .http
+            .request(call.method.clone(), format!("{}{}", self.base_url, call.path))
+            .header(AUTHORIZATION, self.authorization.clone())
+            .header(USER_AGENT, self.user_agent.clone());
+        if let Some(body) = &call.body {
+            request = request.header(CONTENT_TYPE, "application/json").body(body.clone());
+        }
+        if let Some(key) = &call.idempotency_key {
+            request = request.header("idempotency-key", key.clone());
+        }
+        request.build().map_err(|_| Error::config("the method or the path of the request is not valid"))
+    }
+
+    async fn round_trip(&self, request: reqwest::Request) -> Result<Answer, reqwest::Error> {
+        let response = self.http.execute(request).await?;
+        let status = response.status();
+        if status.is_redirection() {
+            return Ok(Answer { status: status.as_u16(), headers: HeaderMap::new(), body: Vec::new() }); // whatever its body does
+        }
+        let headers = response.headers().clone();
+        Ok(Answer { status: status.as_u16(), headers, body: response.bytes().await?.into() })
+    }
+
+    fn no_answer(&self, reason: impl Into<String>) -> Error {
+        Error::Network(NetworkError { url: self.origin.clone(), reason: reason.into() })
+    }
+}
+
+/// Puts a failed exchange in a few words: the innermost error, which names what went wrong on the connection. The outer
+/// ones quote the URL of the request.
+fn reason_of(error: &reqwest::Error) -> String {
+    let mut innermost = None;
+    let mut next = error.source();
+    while let Some(cause) = next {
+        if cause.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::TimedOut) {
+            return TIMEOUT.to_owned();
+        }
+        innermost = Some(cause);
+        next = cause.source();
+    }
+    innermost.map_or_else(|| "connection failed".to_owned(), ToString::to_string)
+}
+
+/// The problem in the body of an answer: an object with a code and a title. A field of another type is passed over.
+fn problem_in(body: &[u8]) -> Option<Box<Problem>> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    if !(value.get("code")?.is_string() && value.get("title")?.is_string()) {
+        return None;
+    }
+    read::passing_over(value).map(Box::new)
+}
+
+/// Reads digits and nothing else. A number too large is still a number.
+fn whole_number(text: &str) -> Option<i64> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(text.parse().unwrap_or(i64::MAX))
+}
+
+/// Puts an ID or a run key into a path as one segment.
+pub(crate) fn in_path(before: &str, name: &str, id: &str, after: &str) -> Result<String, Error> {
+    if id.is_empty() {
+        return Err(Error::config(format!("{name}: it is empty")));
+    }
+    if matches!(id, "." | "..") {
+        return Err(Error::config(format!("{name}: \".\" and \"..\" are steps in a path")));
+    }
+    let mut path = before.to_owned();
+    push_encoded(&mut path, id);
+    path.push_str(after);
+    Ok(path)
+}
+
+fn push_encoded(path: &mut String, text: &str) {
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            path.push(byte.into());
+        } else {
+            let _ = write!(path, "%{byte:02X}"); // writing to a string never fails
+        }
+    }
+}
+
+/// A UUID of version 4 from the secure random source of the platform.
+fn random_uuid() -> Option<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).ok()?;
+    let number = u128::from_be_bytes(bytes) & !(0xF << 76) | (4 << 76); // the version
+    let number = number & !(0b11 << 62) | (0b10 << 62); // the variant
+    let hex = format!("{number:032x}");
+    Some(format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{in_path, problem_in, random_uuid, whole_number};
+
+    #[test]
+    fn a_whole_number_is_digits_only() {
+        for (text, number) in [("0", 0), ("007", 7), ("99999999999999999999999", i64::MAX)] {
+            assert_eq!(whole_number(text), Some(number));
+        }
+        for text in ["", "-1", "+1", "1.5", "1a2", " 1", "Thu, 03 Dec 2026 04:30:00 GMT"] {
+            assert_eq!(whole_number(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_id_is_one_segment() {
+        let path = in_path("/v1/runs/", "run", "a/b:c?d#e %2e\u{e9}~", "/end").unwrap();
+        assert_eq!(path, "/v1/runs/a%2Fb%3Ac%3Fd%23e%20%252e%C3%A9~/end");
+        for id in ["", ".", ".."] {
+            assert!(in_path("/v1/runs/", "run", id, "").is_err(), "{id}");
+        }
+        assert_eq!(in_path("/", "run", "...", "").unwrap(), "/...");
+    }
+
+    #[test]
+    fn a_made_key_is_a_uuid_of_version_4() {
+        let keys: Vec<String> = (0..200).map(|_| random_uuid().unwrap()).collect();
+        for key in &keys {
+            let parts: Vec<usize> = key.split('-').map(str::len).collect();
+            assert_eq!(parts, [8, 4, 4, 4, 12], "{key}");
+            assert!(key.as_bytes()[14] == b'4' && b"89ab".contains(&key.as_bytes()[19]), "{key}");
+        }
+        assert!(keys.iter().all(|key| keys.iter().filter(|other| *other == key).count() == 1));
+    }
+
+    #[test]
+    fn a_problem_has_a_code_and_a_title() {
+        for body in [
+            json!({"message": "Too Many Requests"}),
+            json!({"code": "x"}),
+            json!({"code": 1, "title": "X"}),
+            json!({"code": "x", "title": null}),
+            json!(["code", "title"]),
+            json!("code"),
+        ] {
+            assert_eq!(problem_in(body.to_string().as_bytes()), None, "{body}");
+        }
+        assert!(problem_in(b"<html>").is_none() && problem_in(b"").is_none());
+        assert_eq!(problem_in(br#"{"code":"x","title":"X","status":"no"}"#).unwrap().code, "x");
+    }
+}

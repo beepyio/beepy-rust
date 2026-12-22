@@ -1,0 +1,35 @@
+[package]
+name = "beepy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Get a ping on your phone when your Rust service needs you: the Beepy SDK for Rust."
+license = "MIT"
+homepage = "https://beepy.io"
+repository = "https://github.com/beepyio/beepy-rust"
+documentation = "https://docs.beepy.io/sdks/rust"
+readme = "README.md"
+keywords = ["beepy", "notifications", "push", "approval", "webhook"]
+categories = ["api-bindings"]
+include = ["/src/**/*.rs", "!/src/kit.rs", "/build.rs", "/README.md", "/CHANGELOG.md", "/LICENSE"]
+
+[dependencies]
+getrandom = "0.4.4"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["time"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt-multi-thread"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+# Set by .cargo/config.toml in this repository alone: it opens the sleep and the clock to the tests.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(beepy_kit)"] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
