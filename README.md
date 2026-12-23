@@ -118,6 +118,41 @@ match beepy.posts().create(PostCreate::new("Deploy finished")).await {
 }
 ```
 
+## Test your code
+
+Test your code with no network, no API key and no real wait. Give it `fake.client()` and say what the person answers.
+
+```rust
+use beepy::testing::FakeBeepy;  // beepy = { version = "0.1", features = ["testing"] } in [dev-dependencies]
+
+pub async fn deploy(beepy: &Beepy, version: &str) -> Result<bool, Error> {
+    let question = AskQuestion::new("confirm")
+        .option(AskOption::new("approve", "Approve"))
+        .option(AskOption::new("deny", "Deny"));
+    let ask = AskCreate::new(format!("Ship {version}?"), vec![question]);
+    Ok(beepy.asks().create_and_wait(ask, WaitOptions::new()).await?.approved())
+}
+
+#[tokio::test]
+async fn approved() {
+    let fake = FakeBeepy::new();
+    fake.approve();
+    assert!(deploy(&fake.client(), "v2.4.1").await.unwrap());
+    assert_eq!(fake.sent_asks()[0]["title"], "Ship v2.4.1?");
+}
+
+#[tokio::test]
+async fn denied() {
+    let fake = FakeBeepy::new();
+    fake.deny();
+    assert!(!deploy(&fake.client(), "v2.4.1").await.unwrap());
+}
+```
+
+An ask without an answer in the script fails the test. There are also `expire()`, `no_answer()`, `fail(status, code)` and `no_network()`.
+
+To try the real API, use a test key (`bpy_test_…`) with `test_outcome`.
+
 ## Versions and support
 
 Rust 1.96 and newer. An old version is dropped only in a minor release. While the version starts with 0, a minor release may also change a name; the changelog says when.

@@ -14,11 +14,12 @@ use crate::webhook::{EVENT, secret, signed};
 
 const README: &str = include_str!("../../README.md");
 const THIS_FILE: &str = include_str!("readme.rs");
-const EXAMPLES: [&str; 4] = [
+const EXAMPLES: [&str; 5] = [
     include_str!("../../examples/send.rs"),
     include_str!("../../examples/ask.rs"),
     include_str!("../../examples/run.rs"),
     include_str!("../../examples/webhook.rs"),
+    include_str!("../../examples/testing.rs"),
 ];
 
 #[rustfmt::skip]
@@ -67,11 +68,12 @@ fn trimmed(source: &str) -> String {
 #[test]
 fn the_code_of_the_readme_is_the_code_that_runs() {
     let blocks = blocks();
-    assert_eq!(blocks.len(), 6);
+    assert_eq!(blocks.len(), 7);
     assert_eq!(README.matches("```").count(), 2 * (blocks.len() + 1)); // and how to install it
     let examples = EXAMPLES.map(trimmed);
+    let [.., with_tests] = &examples; // its own tests run it
     for (number, block) in blocks.iter().enumerate() {
-        assert!(trimmed(THIS_FILE).contains(block), "not run:\n{block}");
+        assert!(trimmed(THIS_FILE).contains(block) || with_tests.contains(block), "not run:\n{block}");
         // The first one imports what all of them need; an example imports only its own.
         assert!(number == 0 || examples.iter().any(|example| example.contains(block)), "in no example:\n{block}");
     }
@@ -148,7 +150,11 @@ async fn the_whole_readme_runs_as_one_program() {
 /// Runs an example with these answers of the API, and returns what it printed.
 async fn printed(server: &Server, example: &str, arguments: &[&str], input: &[u8]) -> (bool, String, String) {
     let mut command = Command::new(env!("CARGO"));
-    command.args(["run", "--quiet", "--example", example, "--"]).args(arguments);
+    command.args(["run", "--quiet", "--example", example]);
+    if cfg!(feature = "testing") {
+        command.args(["--features", "testing"]); // as this test, so that nothing is built twice
+    }
+    command.arg("--").args(arguments);
     command.env("BEEPY_API_KEY", KEY).env("BEEPY_API_URL", server.url()).env("BEEPY_WEBHOOK_SECRET", secret());
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(input).unwrap();
@@ -176,6 +182,16 @@ async fn the_example_ask_runs() {
     let (is_fine, out, err) = printed(&server, "ask", &[], b"").await;
     assert!(is_fine && out == "answered\n", "{out}{err}");
     assert_eq!(requests(&server), expected(&ASK));
+}
+
+#[cfg(feature = "testing")]
+#[tokio::test]
+async fn the_example_testing_runs() {
+    for (chosen, is_approved) in [("approve", "true\n"), ("deny", "false\n")] {
+        let server = Server::in_turn(&ask(chosen)).await;
+        let (is_fine, out, err) = printed(&server, "testing", &[], b"").await;
+        assert!(is_fine && out == is_approved, "{out}{err}");
+    }
 }
 
 #[tokio::test]

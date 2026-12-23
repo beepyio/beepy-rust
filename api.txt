@@ -587,3 +587,25 @@ struct WebhookHeaders: Clone + Debug + Eq + PartialEq
 field WebhookHeaders.id: String
 field WebhookHeaders.signature: String
 field WebhookHeaders.timestamp: String
+struct testing::FakeBeepy: Debug
+#[non_exhaustive] struct testing::SentRequest: Clone + Debug + PartialEq
+#[non_exhaustive] struct testing::SignedEvent: Clone + Debug + Eq + PartialEq
+fn testing::FakeBeepy::answer(&self, answers: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>)
+fn testing::FakeBeepy::approve(&self)
+fn testing::FakeBeepy::client(&self) -> Beepy
+fn testing::FakeBeepy::deny(&self)
+fn testing::FakeBeepy::expire(&self)
+fn testing::FakeBeepy::fail(&self, status: i64, code: impl Into<String>)
+fn testing::FakeBeepy::new() -> Self
+fn testing::FakeBeepy::no_answer(&self)
+fn testing::FakeBeepy::no_network(&self)
+fn testing::FakeBeepy::sent(&self) -> Vec<SentRequest>
+fn testing::FakeBeepy::sent_asks(&self) -> Vec<Value>
+fn testing::FakeBeepy::sent_posts(&self) -> Vec<Value>
+field testing::SentRequest.idempotency_key: Option<String>
+field testing::SentRequest.json: Value
+field testing::SentRequest.method: String
+field testing::SentRequest.path: String
+field testing::SignedEvent.headers: WebhookHeaders
+field testing::SignedEvent.payload: Vec<u8>
+fn testing::signed_event(secret: &str, type_: &str, data: impl Into<Value>) -> Result<SignedEvent, Error>

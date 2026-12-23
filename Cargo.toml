@@ -36,6 +36,11 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 name = "kit_driver"
 required-features = ["testing"]
 
+[[example]]
+name = "testing"
+required-features = ["testing"]
+test = true
+
 # Writes api.txt.
 [[example]]
 name = "api"

@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let root = env!("CARGO_MANIFEST_DIR");
     let target = format!("{root}/target/api");
     let done = Command::new(env!("CARGO"))
-        .args(["rustdoc", "--quiet", "--lib", "--target-dir", &target])
+        .args(["rustdoc", "--quiet", "--lib", "--features", "testing", "--target-dir", &target])
         .args(["--", "-Zunstable-options", "--output-format=json"])
         .env("RUSTC_BOOTSTRAP", "1") // the JSON is not stable yet, and this lets a stable compiler write it
         .env("CARGO_ENCODED_RUSTFLAGS", "") // the crate as a user builds it, without the hooks of the tests
@@ -102,6 +102,7 @@ impl Crate<'_> {
                     lines.push(format!("variant {name}::{}{values}", text(&variant["name"])?));
                 }
             }
+            "function" => return Ok(vec![function(&name, inner)?]),
             other => return Err(format!("{name}: this script does not know the kind {other}")),
         }
         let mut traits = Vec::new();
