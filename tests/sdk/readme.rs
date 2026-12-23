@@ -87,11 +87,14 @@ fn post() -> [String; 1] {
     [created(r#"{"id":"post-1","title":"Deploy finished","outcome":"created"}"#)]
 }
 
-fn ask(chosen: &str) -> [String; 2] {
+fn ask(title: &str, chosen: &str) -> [String; 2] {
     let answered = format!(
         r#"{{"id":"ask-1","status":"answered","answer":{{"answers":{{"confirm":{{"options":["{chosen}"]}}}}}}}}"#
     );
-    [created(r#"{"id":"ask-1","status":"pending"}"#), ok(&answered)]
+    let pending = format!(
+        r#"{{"id":"ask-1","title":"{title}","status":"pending","questions":[{{"key":"confirm","options":[{{"key":"approve","label":"Approve"}},{{"key":"deny","label":"Deny"}}]}}]}}"#
+    );
+    [created(&pending), ok(&answered)]
 }
 
 fn run() -> [String; 3] {
@@ -137,7 +140,9 @@ fn now() -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_whole_readme_runs_as_one_program() {
-    let server = Server::in_turn(&[&post()[..], &ask("approve"), &run(), &refused()].concat()).await;
+    let server =
+        Server::in_turn(&[&post()[..], &ask("Ship v2.4.1 to production?", "approve"), &run(), &refused()].concat())
+            .await;
     let variables = [("BEEPY_API_KEY", KEY), ("BEEPY_API_URL", &server.url())];
     if is_child_with("readme::the_whole_readme_runs_as_one_program", &variables) {
         let headers = signed(&now(), EVENT);
@@ -178,7 +183,7 @@ async fn the_example_send_runs() {
 
 #[tokio::test]
 async fn the_example_ask_runs() {
-    let server = Server::in_turn(&ask("deny")).await;
+    let server = Server::in_turn(&ask("Ship v2.4.1 to production?", "deny")).await;
     let (is_fine, out, err) = printed(&server, "ask", &[], b"").await;
     assert!(is_fine && out == "answered\n", "{out}{err}");
     assert_eq!(requests(&server), expected(&ASK));
@@ -188,7 +193,7 @@ async fn the_example_ask_runs() {
 #[tokio::test]
 async fn the_example_testing_runs() {
     for (chosen, is_approved) in [("approve", "true\n"), ("deny", "false\n")] {
-        let server = Server::in_turn(&ask(chosen)).await;
+        let server = Server::in_turn(&ask("Ship v2.4.1?", chosen)).await;
         let (is_fine, out, err) = printed(&server, "testing", &[], b"").await;
         assert!(is_fine && out == is_approved, "{out}{err}");
     }

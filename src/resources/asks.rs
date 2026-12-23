@@ -8,7 +8,7 @@ use reqwest::Method;
 use crate::client::Core;
 use crate::http::Call;
 use crate::wait::{WAIT_CALL_TIMEOUT, ask_path, ended, wait_limit};
-use crate::{Ask, AskCreate, AskListParams, AskStatus, Error, Page, WaitOptions, WaitResult};
+use crate::{Ask, AskCreate, AskListParams, AskQuestion, AskStatus, Error, Page, WaitOptions, WaitResult};
 
 /// Sends asks and reads their answers. [`Beepy::asks`](crate::Beepy::asks) gives it.
 #[derive(Debug, Clone)]
@@ -20,12 +20,17 @@ impl Asks {
     /// Sends an ask and returns at once, without waiting for the answer.
     ///
     /// # Errors
-    /// [`Error::Config`] for an idempotency key that a header cannot carry, [`Error::Api`] or [`Error::Network`].
+    /// [`Error::Config`] for an idempotency key that a header cannot carry, [`Error::Api`], also when another ask comes
+    /// back than the one that was sent, or [`Error::Network`].
     pub async fn create(&self, ask: AskCreate) -> Result<Ask, Error> {
         let call = Call::new(Method::POST, "/v1/asks").json(&ask)?.idempotent(ask.idempotency_key.as_deref())?;
         let answer = self.core.send(call).await?;
         let replayed = answer.is_replayed(ask.idempotency_key.as_deref());
-        Ok(Ask { replayed, ..answer.written(|ask: &Ask| &ask.id)? })
+        let created = answer.written(|ask: &Ask| &ask.id)?;
+        if !is_same_ask(&ask, &created) {
+            return Err(answer.unusable());
+        }
+        Ok(Ask { replayed, ..created })
     }
 
     /// Reads an ask.
@@ -93,4 +98,33 @@ impl Asks {
         let result = self.core.wait_for_answer(&created.id, limit).await?;
         Ok(WaitResult { replayed: created.replayed, ..result })
     }
+}
+
+/// Whether the ask that came back is the one that was sent: its title, and the keys of its questions and options in their
+/// order. The answer to another ask must never count for this one.
+fn is_same_ask(sent: &AskCreate, created: &Ask) -> bool {
+    let has_title = compared(&created.title).next().is_some();
+    has_title
+        && compared(&created.title).eq(compared(&sent.title))
+        && !created.questions.is_empty()
+        && created.questions.iter().map(keys).eq(sent.questions.iter().map(keys))
+}
+
+/// A title without what the API may take out of it: control characters, marks of the writing direction and white space.
+fn compared(title: &str) -> impl Iterator<Item = char> {
+    title.chars().filter(|character| {
+        !matches!(character,
+            '\0'..=' '
+            | '\u{7f}'..='\u{a0}'
+            | '\u{2000}'..='\u{200f}'
+            | '\u{2028}'..='\u{202f}'
+            | '\u{205f}'..='\u{206f}'
+            | '\u{3000}'
+            | '\u{feff}')
+    })
+}
+
+/// The key of a question and those of its options. No options and an empty list of them are the same.
+fn keys(question: &AskQuestion) -> (&str, Vec<&str>) {
+    (&question.key, question.options.iter().flatten().map(|option| option.key.as_str()).collect())
 }

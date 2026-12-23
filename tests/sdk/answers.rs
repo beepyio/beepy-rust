@@ -6,12 +6,11 @@
 use std::time::Duration;
 
 use beepy::{
-    AskCreate, AskStatus, Beepy, Error, PostCreate, RawRequest, RunEnd, RunResult, RunStart, RunUpdate, WaitEnd,
-    WaitOptions,
+    AskStatus, Beepy, Error, PostCreate, RawRequest, RunEnd, RunResult, RunStart, RunUpdate, WaitEnd, WaitOptions,
 };
 use serde_json::{Map, Value, json};
 
-use crate::support::{KEY, Server, answer, api_error, ok, without_waiting};
+use crate::support::{ASK_X, KEY, Server, answer, api_error, ask_x, ok, without_waiting};
 
 const APPROVED: &str = r#""status":"answered","answer":{"answers":{"confirm":{"options":["approve"]}}}"#;
 
@@ -57,10 +56,10 @@ async fn the_answer_of_another_ask_never_counts() {
         assert_eq!(server.heard().len(), 4, "{id}"); // each is final
     }
 
-    let pending = answer("201 Created", "", r#"{"id":"a","status":"pending"}"#);
+    let pending = answer("201 Created", "", &format!(r#"{{"id":"a",{ASK_X},"status":"pending"}}"#));
     let other = ok(&format!(r#"{{"id":"b",{APPROVED}}}"#));
     let server = Server::in_turn(&[pending, other]).await;
-    let result = client_of(&server).asks().create_and_wait(AskCreate::new("x", []), WaitOptions::new()).await;
+    let result = client_of(&server).asks().create_and_wait(ask_x(), WaitOptions::new()).await;
     assert_eq!(api_error(result), not_it);
 }
 
@@ -92,12 +91,12 @@ async fn an_id_is_the_same_in_capitals() {
 async fn an_ask_made_without_an_id_is_an_error_of_the_api() {
     for id in [r#""id":"","#, r#""id":".","#, r#""id":"..","#, r#""id":null,"#, ""] {
         for rest in [r#""status":"pending""#, APPROVED] {
-            let body = format!("{{{id}{rest}}}");
+            let body = format!("{{{id}{ASK_X},{rest}}}");
             let server = Server::start(answer("201 Created", "", &body), Duration::ZERO).await;
             let beepy = client_of(&server);
             let no_ask = (201, "http_201".to_owned());
-            assert_eq!(api_error(beepy.asks().create(AskCreate::new("x", [])).await), no_ask, "{body}");
-            let result = beepy.asks().create_and_wait(AskCreate::new("x", []), WaitOptions::new()).await;
+            assert_eq!(api_error(beepy.asks().create(ask_x()).await), no_ask, "{body}");
+            let result = beepy.asks().create_and_wait(ask_x(), WaitOptions::new()).await;
             assert_eq!(api_error(result), no_ask, "{body}");
             assert_eq!(server.heard().len(), 2, "{body}"); // each is final
         }
@@ -122,12 +121,12 @@ async fn a_write_that_returns_no_id_is_an_error_of_the_api() {
 #[tokio::test]
 async fn an_unknown_status_is_no_approval_and_no_answer() {
     for status in ["approved", "Answered", "answered ", "ANSWERED", "completed"] {
-        let body = format!(r#"{{"id":"a",{}}}"#, APPROVED.replacen("answered", status, 1));
+        let body = format!(r#"{{"id":"a",{ASK_X},{}}}"#, APPROVED.replacen("answered", status, 1));
         let server = Server::start(ok(&body), Duration::ZERO).await;
         let beepy = client_of(&server);
         assert!(!beepy.asks().get("a").await.unwrap().approved(), "{status}");
         let waited = beepy.asks().wait_for_answer("a", WaitOptions::new()).await.unwrap();
-        let sent = beepy.asks().create_and_wait(AskCreate::new("x", []), WaitOptions::new()).await.unwrap();
+        let sent = beepy.asks().create_and_wait(ask_x(), WaitOptions::new()).await.unwrap();
         for result in [waited, sent] {
             assert!(!result.approved() && !result.approved_with("confirm", "approve"), "{status}");
             assert_eq!(result.end, WaitEnd::Unknown(status.to_owned()));
@@ -228,10 +227,10 @@ async fn a_very_long_wait_is_left_to_the_caller() {
 
 #[tokio::test]
 async fn only_a_key_of_the_caller_tells_of_an_earlier_call() {
-    let body = format!(r#"{{"id":"a",{APPROVED}}}"#);
+    let body = format!(r#"{{"id":"a",{ASK_X},{APPROVED}}}"#);
     let server = Server::start(answer("200 OK", "idempotent-replayed: true\r\n", &body), Duration::ZERO).await;
     let beepy = client_of(&server);
-    let (post, ask) = (PostCreate::new("x"), AskCreate::new("x", []));
+    let (post, ask) = (PostCreate::new("x"), ask_x());
     assert!(!beepy.posts().create(post.clone()).await.unwrap().replayed);
     assert!(!beepy.asks().create(ask.clone()).await.unwrap().replayed);
     assert!(!beepy.asks().create_and_wait(ask.clone(), WaitOptions::new()).await.unwrap().replayed);
@@ -292,9 +291,9 @@ async fn a_raw_answer_without_a_body_has_no_json() {
 async fn large_whole_numbers_come_back_unchanged() {
     let numbers =
         r#"{"a":9223372036854775807,"b":-9223372036854775808,"c":9007199254740993,"d":[{"e":9007199254740995}]}"#;
-    let server = Server::start(ok(&format!(r#"{{"id":"a","metadata":{numbers}}}"#)), Duration::ZERO).await;
+    let server = Server::start(ok(&format!(r#"{{"id":"a",{ASK_X},"metadata":{numbers}}}"#)), Duration::ZERO).await;
     let metadata: Map<String, Value> = serde_json::from_str(numbers).unwrap();
-    let ask = client_of(&server).asks().create(AskCreate::new("x", []).metadata(metadata)).await.unwrap();
+    let ask = client_of(&server).asks().create(ask_x().metadata(metadata)).await.unwrap();
     assert!(server.heard()[0].contains(numbers));
     assert_eq!(json!(ask.metadata).to_string(), numbers);
     assert_eq!(ask.metadata.unwrap()["a"].as_i64(), Some(i64::MAX));

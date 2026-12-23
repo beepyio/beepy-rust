@@ -8,12 +8,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use beepy::kit::{self, Time};
-use beepy::{BeepyBuilder, Error};
+use beepy::{AskCreate, AskQuestion, BeepyBuilder, Error};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 /// Made up.
 pub const KEY: &str = "bpy_test_example_key";
+
+/// The fields of [`ask_x`] in an answer of the API.
+pub const ASK_X: &str = r#""title":"x","questions":[{"key":"confirm"}]"#;
+
+/// A small ask.
+pub fn ask_x() -> AskCreate {
+    AskCreate::new("x", [AskQuestion::new("confirm")])
+}
 
 /// A server on this machine that notes what it hears and answers with fixed bytes.
 pub struct Server {

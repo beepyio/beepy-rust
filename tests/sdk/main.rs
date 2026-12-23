@@ -7,6 +7,7 @@ mod answers;
 mod client;
 mod connection;
 mod https;
+mod new_ask;
 mod proxy;
 mod readme;
 mod support;

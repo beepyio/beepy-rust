@@ -170,7 +170,7 @@ impl Answer {
     }
 
     /// The error for a 2xx that is not what the call returns.
-    fn unusable(&self) -> Error {
+    pub(crate) fn unusable(&self) -> Error {
         self.error(None)
     }
 
