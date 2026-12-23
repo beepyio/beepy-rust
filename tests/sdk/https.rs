@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use beepy::{Beepy, kit};
-use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, ExtendedKeyUsagePurpose, IsCa, KeyPair};
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -36,6 +36,8 @@ fn valid_now(mut params: CertificateParams) -> CertificateParams {
 async fn secure_server() -> SecureServer {
     let mut params = valid_now(CertificateParams::new(Vec::new()).unwrap());
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    // Its own name: with one name for both, Windows takes the certificate of the server for a self-signed one.
+    params.distinguished_name.push(DnType::CommonName, "Beepy test authority");
     let authority = CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap();
     let mut params = valid_now(CertificateParams::new(vec!["localhost".to_owned()]).unwrap());
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
