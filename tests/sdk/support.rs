@@ -11,6 +11,7 @@ use beepy::kit::{self, Time};
 use beepy::{AskCreate, AskQuestion, BeepyBuilder, Error};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::task::AbortHandle;
 
 /// Made up.
 pub const KEY: &str = "bpy_test_example_key";
@@ -30,6 +31,14 @@ pub fn ask_x() -> AskCreate {
 pub struct Server {
     pub port: u16,
     heard: Arc<Mutex<Vec<String>>>,
+    accepting: AbortHandle,
+}
+
+impl Drop for Server {
+    /// Closes the port, so a test with many servers stays within the number of files a process may open.
+    fn drop(&mut self) {
+        self.accepting.abort();
+    }
 }
 
 impl Server {
@@ -49,7 +58,7 @@ impl Server {
         let port = listener.local_addr().unwrap().port();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let notes = Arc::clone(&heard);
-        tokio::spawn(async move {
+        let accepting = tokio::spawn(async move {
             for number in 0..usize::MAX {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let (notes, answer) = (Arc::clone(&notes), answers[number.min(answers.len() - 1)].clone());
@@ -60,8 +69,9 @@ impl Server {
                     tokio::time::sleep(then_silent).await;
                 });
             }
-        });
-        Self { port, heard }
+        })
+        .abort_handle();
+        Self { port, heard, accepting }
     }
 
     pub fn url(&self) -> String {
