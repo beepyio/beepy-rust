@@ -10,6 +10,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2::Sha256;
 
+use crate::support::DECIMAL;
+
 /// Made up.
 const SECRET_KEY: &[u8] = b"kit-example-key-not-a-real-one!!";
 const NOW: u64 = 1_796_271_790;
@@ -132,6 +134,13 @@ fn large_whole_numbers_come_back_unchanged() {
     let event = event(format!(r#"{{"type":"x","data":{data}}}"#).as_bytes()).unwrap();
     assert_eq!(json!(event.data).to_string(), data);
     assert_eq!(event.data["a"].as_i64(), Some(i64::MAX));
+}
+
+#[test]
+fn a_decimal_comes_back_with_the_same_digits() {
+    let data = format!(r#"{{"a":{DECIMAL}}}"#);
+    let event = event(format!(r#"{{"type":"x","data":{data}}}"#).as_bytes()).unwrap();
+    assert_eq!(json!(event.data).to_string(), data);
 }
 
 #[test]

@@ -10,7 +10,7 @@ use beepy::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::support::{ASK_X, KEY, Server, answer, api_error, ask_x, ok, without_waiting};
+use crate::support::{ASK_X, DECIMAL, KEY, Server, answer, api_error, ask_x, ok, without_waiting};
 
 const APPROVED: &str = r#""status":"answered","answer":{"answers":{"confirm":{"options":["approve"]}}}"#;
 
@@ -297,4 +297,14 @@ async fn large_whole_numbers_come_back_unchanged() {
     assert!(server.heard()[0].contains(numbers));
     assert_eq!(json!(ask.metadata).to_string(), numbers);
     assert_eq!(ask.metadata.unwrap()["a"].as_i64(), Some(i64::MAX));
+}
+
+#[tokio::test]
+async fn a_decimal_comes_back_with_the_same_digits() {
+    let metadata = format!(r#"{{"a":{DECIMAL}}}"#);
+    let server = Server::start(ok(&format!(r#"{{"id":"a","metadata":{metadata}}}"#)), Duration::ZERO).await;
+    let ask = client_of(&server).asks().get("a").await.unwrap();
+    assert_eq!(json!(ask.metadata).to_string(), metadata);
+    let answer = client_of(&server).request("GET", "/v1/asks/a", RawRequest::new()).await.unwrap();
+    assert_eq!(answer.json["metadata"].to_string(), metadata);
 }

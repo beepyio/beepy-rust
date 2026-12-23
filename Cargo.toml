@@ -19,7 +19,8 @@ getrandom = "0.4.4"
 hmac = "0.13.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+# Without the feature, a decimal in free data can come back with another last digit.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 sha2 = "0.11.3"
 tokio = { version = "1.55.0", features = ["time"] }
 

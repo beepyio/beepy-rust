@@ -18,6 +18,9 @@ pub const KEY: &str = "bpy_test_example_key";
 /// The fields of [`ask_x`] in an answer of the API.
 pub const ASK_X: &str = r#""title":"x","questions":[{"key":"confirm"}]"#;
 
+/// A number whose last digit changes when it is not read exactly.
+pub const DECIMAL: &str = "985.6906946328695";
+
 /// A small ask.
 pub fn ask_x() -> AskCreate {
     AskCreate::new("x", [AskQuestion::new("confirm")])
