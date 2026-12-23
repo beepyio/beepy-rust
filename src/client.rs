@@ -17,6 +17,9 @@ use crate::{Error, RawRequest, RawResponse};
 const DEFAULT_BASE_URL: &str = "https://api.beepy.io";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_MAX_TRIES: u32 = 3;
+/// How long a connection without a call is kept. A server closes one after a while, and a runtime that rests between two
+/// calls does not notice: the next call would lose a try on it.
+const LONGEST_IDLE: Duration = Duration::from_secs(30);
 
 const ENV_API_KEY: &str = "BEEPY_API_KEY";
 const ENV_BASE_URL: &str = "BEEPY_API_URL";
@@ -245,8 +248,10 @@ impl BeepyBuilder {
 
     fn real_network(&self, base: &Url) -> Result<Network, Error> {
         // The key must go to no other address, and one try must be one request.
-        let mut http =
-            reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never());
+        let mut http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .pool_idle_timeout(LONGEST_IDLE);
         if is_this_machine(base) {
             http = http.no_proxy(); // such a call may be plain HTTP, and a proxy could read the key
         }

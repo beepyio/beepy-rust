@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Joystery Ltd
 
-use std::sync::Arc;
+use std::future::poll_fn;
+use std::io::{Read as _, Write as _};
+use std::net::TcpListener;
+use std::pin::pin;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, mpsc};
+use std::task::Poll;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use beepy::{AskCreate, Beepy, BeepyBuilder, Error, PostCreate, RawRequest, RunEnd, RunResult, WaitOptions};
@@ -92,6 +98,52 @@ async fn a_dropped_connection_is_tried_again() {
         assert!(key_of(&requests[0]).is_some());
         assert!(requests.iter().all(|request| key_of(request) == key_of(&requests[0])));
     }
+}
+
+/// A program without async code runs the runtime only during a call, so nothing sees that the server closed the
+/// connection in the pause between two calls.
+#[test]
+fn a_connection_closed_in_a_pause_costs_no_try() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (close, is_paused) = mpsc::channel();
+    let (closed, is_closed) = mpsc::channel();
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                request.extend_from_slice(&byte);
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n{\"id\":\"p\"}").unwrap();
+            is_paused.recv().unwrap();
+            drop(stream);
+            closed.send(()).unwrap();
+        }
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let beepy = Beepy::builder(KEY).base_url(&address).max_tries(1).build().unwrap();
+    for _ in 0..2 {
+        assert_eq!(runtime.block_on(beepy.posts().get("p")).unwrap().id, "p");
+        close.send(()).unwrap();
+        is_closed.recv().unwrap();
+        runtime.block_on(let_pass(Duration::from_secs(31)));
+    }
+    server.join().unwrap();
+}
+
+/// Moves the clock of the runtime and lets nothing else run.
+async fn let_pass(pause: Duration) {
+    tokio::time::pause();
+    let mut advance = pin!(tokio::time::advance(pause));
+    poll_fn(|context| {
+        let _ = advance.as_mut().poll(context);
+        Poll::Ready(())
+    })
+    .await;
+    tokio::time::resume();
 }
 
 #[tokio::test]
