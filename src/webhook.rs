@@ -82,10 +82,7 @@ impl Webhook {
         if self.clock.now().abs_diff(sent_at) > self.tolerance {
             return Err(WebhookFault::OutOfTolerance.into());
         }
-        let mut signer = self.signer.clone();
-        for part in [id.as_bytes(), b".", timestamp.as_bytes(), b".", payload] {
-            signer.update(part);
-        }
+        let signer = self.signed(id, timestamp, payload);
         // While a secret is changed, the header holds a signature for the old one and one for the new one.
         let is_signed = signature
             .split(' ')
@@ -95,6 +92,21 @@ impl Webhook {
             return Err(WebhookFault::NoMatchingSignature.into());
         }
         event_in(id, payload).ok_or_else(|| WebhookFault::BadPayload.into())
+    }
+
+    fn signed(&self, id: &str, timestamp: &str, payload: &[u8]) -> Hmac<Sha256> {
+        let mut signer = self.signer.clone();
+        for part in [id.as_bytes(), b".", timestamp.as_bytes(), b".", payload] {
+            signer.update(part);
+        }
+        signer
+    }
+
+    /// The signature as its header carries it.
+    #[cfg(feature = "testing")]
+    pub(crate) fn signature(&self, id: &str, timestamp: &str, payload: &[u8]) -> String {
+        let signature = self.signed(id, timestamp, payload).finalize().into_bytes();
+        format!("{VERSION_PREFIX}{}", BASE64.encode(signature))
     }
 }
 

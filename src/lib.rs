@@ -15,6 +15,8 @@
 //! - [`Error::Config`]: an option or an argument is wrong; nothing was sent.
 //! - [`Error::Webhook`]: the check of a webhook event failed.
 //!
+//! The feature `testing` adds the module `testing`: a fake for the tests of your own code, with no network and no API key.
+//!
 //! The SDK writes no log. [`BeepyBuilder::on_retry`] is the way to see a retry.
 
 mod client;
@@ -29,6 +31,8 @@ mod params;
 mod read;
 pub mod resources;
 mod retry;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod time;
 mod wait;
 mod webhook;

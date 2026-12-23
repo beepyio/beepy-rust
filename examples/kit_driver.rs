@@ -5,11 +5,14 @@
 //! judges nothing.
 
 use std::io::{self, BufRead, Write};
-use std::pin::Pin;
+use std::panic::{self, AssertUnwindSafe};
+use std::pin::{Pin, pin};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::Duration;
 
 use beepy::kit::{self, Time};
+use beepy::testing::{FakeBeepy, SentRequest, signed_event};
 use beepy::{
     AnswerValue, Ask, AskCreate, AskListParams, AskOption, AskQuestion, AskStatus, Beepy, BodyType, Channel,
     ChannelListParams, ChannelType, Error, KeyInfo, Page, Post, PostCreate, PostLinkInput, PostListParams, PostStatus,
@@ -47,6 +50,8 @@ const OPS: &[&str] = &[
     "request",
     "approved",
     "webhook.verify",
+    "testing.fake",
+    "testing.signed_event",
 ];
 
 /// One line for each op, so that this compiles only if the names exist.
@@ -78,13 +83,16 @@ async fn call(client: &Beepy, op: &str, args: &mut Args, now: Duration) -> Resul
         "request" => client.request(&args.text("method")?, &args.text("path")?, raw_request(args)?).await?.into(),
         "approved" => approved(args)?.into(),
         "webhook.verify" => webhook_verify(args, now)?.into(),
+        "testing.fake" => Box::pin(play(args)).await?.into(),
+        "testing.signed_event" => signed(args)?.into(),
         _ => return Err(fault(format!("there is no op {op}"))),
     })
 }
 
-/// Why a call gave no result: an error of the SDK, or a fault of the driver itself.
+/// Why a call gave no result: an error of the SDK, a mistake in a test with the fake, or a fault of the driver itself.
 enum Failure {
     Sdk(Error),
+    Mistake(String),
     Driver(String),
 }
 
@@ -443,6 +451,96 @@ fn webhook_verify(args: &mut Args, now: Duration) -> Result<WebhookEvent, Failur
     Ok(webhook.verify(payload.as_bytes(), &headers)?)
 }
 
+/// Plays a whole test on one fake, and returns one outcome for each of its lines.
+async fn play(args: &mut Args) -> Result<Value, Failure> {
+    let fake = FakeBeepy::new();
+    let mut outcomes = Vec::new();
+    panic::set_hook(Box::new(|_| {})); // a mistake is an outcome here, not a crash to print
+    for step in list(args.take("steps")?, Args::of)? {
+        let result = caught(line(&fake, step, &outcomes)).await.unwrap_or_else(|text| Err(Failure::Mistake(text)));
+        outcomes.push(outcome(result));
+    }
+    drop(panic::take_hook());
+    Ok(Value::Array(outcomes))
+}
+
+/// Gives the text of a panic in the future as an error.
+async fn caught<T>(future: impl Future<Output = T>) -> Result<T, String> {
+    let mut future = pin!(future);
+    std::future::poll_fn(|context| match panic::catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(context))) {
+        Ok(poll) => poll.map(Ok),
+        Err(panic) => Poll::Ready(Err(panic.downcast_ref::<String>().cloned().unwrap_or_default())),
+    })
+    .await
+}
+
+/// Does one line: a line of the script, a call, or a look at what was sent.
+async fn line(fake: &FakeBeepy, mut step: Args, outcomes: &[Value]) -> Result<Written, Failure> {
+    let mut args = Args::of(step.0.remove("args").unwrap_or_else(|| json!({})))?;
+    for value in args.0.values_mut() {
+        put_results_in(value, outcomes)?;
+    }
+    if let Some(script) = step.0.remove("script") {
+        match text(script)?.as_str() {
+            "approve" => fake.approve(),
+            "deny" => fake.deny(),
+            "answer" => {
+                let answers = Args::of(args.take("answers")?)?.0.into_iter();
+                fake.answer(answers.map(|(key, value)| Ok((key, text(value)?))).collect::<Result<Vec<_>, Failure>>()?);
+            }
+            "expire" => fake.expire(),
+            "no_answer" => fake.no_answer(),
+            "fail" => fake.fail(number(&args.take("status")?)?, args.text("code")?),
+            "no_network" => fake.no_network(),
+            other => return Err(fault(format!("the fake has no line {other}"))),
+        }
+        return Ok(().into());
+    }
+    if let Some(list) = step.0.remove("read") {
+        let sent = match text(list)?.as_str() {
+            "sent" => fake.sent().into_iter().map(sent_request).collect(),
+            "sent_posts" => fake.sent_posts(),
+            "sent_asks" => fake.sent_asks(),
+            other => return Err(fault(format!("the fake has no list {other}"))),
+        };
+        return Ok(Value::Array(sent).into());
+    }
+    let result = call(&fake.client(), &step.text("op")?, &mut args, Duration::ZERO).await;
+    match args.0.keys().next() {
+        Some(name) => unknown(name),
+        None => result,
+    }
+}
+
+fn sent_request(request: SentRequest) -> Value {
+    let SentRequest { method, path, json, idempotency_key, .. } = request;
+    json!({"method": method, "path": path, "json": json, "idempotency_key": idempotency_key})
+}
+
+/// Puts what earlier lines returned in the place of each `{"result_of": …}`.
+fn put_results_in(value: &mut Value, outcomes: &[Value]) -> Result<(), Failure> {
+    if let Some(line) = value.get("result_of").and_then(Value::as_u64) {
+        let pointer = value["field"].as_str().map_or_else(String::new, |field| format!("/{}", field.replace('.', "/")));
+        let earlier = usize::try_from(line).ok().and_then(|line| outcomes.get(line.checked_sub(1)?));
+        let found = earlier.and_then(|outcome| outcome.get("result")?.pointer(&pointer)).filter(|v| !v.is_null());
+        *value = found.cloned().ok_or_else(|| fault(format!("line {line} returned no {pointer}")))?;
+        return Ok(());
+    }
+    match value {
+        Value::Object(fields) => fields.values_mut().try_for_each(|field| put_results_in(field, outcomes)),
+        Value::Array(items) => items.iter_mut().try_for_each(|item| put_results_in(item, outcomes)),
+        _ => Ok(()),
+    }
+}
+
+fn signed(args: &mut Args) -> Result<Value, Failure> {
+    let event = signed_event(&args.text("secret")?, &args.text("type")?, args.take("data")?)?;
+    let WebhookHeaders { id, timestamp, signature } = event.headers;
+    let payload = String::from_utf8(event.payload).map_err(|error| fault(error.to_string()))?;
+    let headers = json!({"webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": signature});
+    Ok(json!({"payload": payload, "headers": headers}))
+}
+
 /// A returned object, written back with the names of the API.
 struct Written {
     result: Value,
@@ -457,6 +555,12 @@ fn written(object: &impl Serialize, replayed: Option<bool>, extra: &Object) -> W
 impl From<()> for Written {
     fn from((): ()) -> Self {
         written(&Value::Null, None, &Object::new())
+    }
+}
+
+impl From<Value> for Written {
+    fn from(value: Value) -> Self {
+        written(&value, None, &Object::new())
     }
 }
 
@@ -617,7 +721,15 @@ async fn answer_to(line: &str, http: &reqwest::Client) -> Value {
     });
     let retries = Arc::new(Mutex::new(Vec::new()));
     let result = run(&mut line, &time, &retries).await;
-    let mut answer = json!({"id": line.0.get("id"), "ok": result.is_ok(), "retries": *locked(&retries)});
+    let mut answer = outcome(result);
+    answer["id"] = json!(line.0.get("id"));
+    answer["retries"] = json!(*locked(&retries));
+    answer
+}
+
+/// What a call gave, as the kit wants it.
+fn outcome(result: Result<Written, Failure>) -> Value {
+    let mut answer = json!({"ok": result.is_ok()});
     match result {
         Ok(written) => {
             answer["result"] = written.result;
@@ -631,6 +743,7 @@ async fn answer_to(line: &str, http: &reqwest::Client) -> Value {
             answer["error"] = error;
             answer["extra_keys"] = json!(extra_keys);
         }
+        Err(Failure::Mistake(message)) => answer["error"] = json!({"type": "mistake", "message": message}),
         Err(Failure::Driver(message)) => answer["error"] = json!({"type": "driver", "message": message}),
     }
     answer

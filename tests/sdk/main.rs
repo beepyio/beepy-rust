@@ -10,4 +10,6 @@ mod https;
 mod proxy;
 mod readme;
 mod support;
+#[cfg(feature = "testing")]
+mod testing;
 mod webhook;

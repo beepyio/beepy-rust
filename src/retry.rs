@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use crate::client::Core;
 use crate::error::REDIRECT;
+#[cfg(feature = "testing")]
+use crate::http::Network;
 use crate::http::{Answer, Call, Failure};
 use crate::{ApiError, Error};
 
@@ -19,6 +21,10 @@ impl Core {
 
     /// Makes a call, with its retries. It also returns the number of the last try.
     pub(crate) async fn send_counted(&self, call: Call) -> (u32, Result<Answer, Error>) {
+        #[cfg(feature = "testing")]
+        if let (Network::Fake(script), Ok(request)) = (&self.network, self.request(&call)) {
+            script.note(&request);
+        }
         let mut number = 1;
         loop {
             let Failure { error, is_final } = match self.exchange(&call).await {

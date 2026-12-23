@@ -24,7 +24,7 @@
     "request": { "status": "built" },
     "approved": { "status": "built" },
     "webhook.verify": { "status": "built" },
-    "testing.fake": { "status": "left_out", "reason": "being built" },
-    "testing.signed_event": { "status": "left_out", "reason": "being built" }
+    "testing.fake": { "status": "built" },
+    "testing.signed_event": { "status": "built" }
   }
 }

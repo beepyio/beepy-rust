@@ -9,7 +9,7 @@ use std::time::Duration;
 use reqwest::header::HeaderValue;
 use reqwest::{Method, Url};
 
-use crate::http::{Call, raw_method, raw_path};
+use crate::http::{Call, Network, raw_method, raw_path};
 use crate::resources::{Asks, Channels, Key, Posts, Runs};
 use crate::time::Clock;
 use crate::{Error, RawRequest, RawResponse};
@@ -34,7 +34,7 @@ pub struct Beepy {
 
 /// What the resources share.
 pub(crate) struct Core {
-    pub(crate) http: reqwest::Client,
+    pub(crate) network: Network,
     pub(crate) authorization: HeaderValue,
     pub(crate) user_agent: HeaderValue,
     /// Without a slash at its end.
@@ -210,28 +210,27 @@ impl BeepyBuilder {
     /// # Errors
     /// [`Error::Config`] when the API key or an option is not valid.
     pub fn build(self) -> Result<Beepy, Error> {
+        self.build_with(Self::real_network)
+    }
+
+    /// Makes a client whose network and clock are those of a fake.
+    #[cfg(feature = "testing")]
+    pub(crate) fn build_fake(mut self, script: Arc<crate::testing::Script>) -> Result<Beepy, Error> {
+        self.clock = Clock::Fake(Arc::clone(&script));
+        self.build_with(|_, _| Ok(Network::Fake(script)))
+    }
+
+    fn build_with(self, network: impl FnOnce(&Self, &Url) -> Result<Network, Error>) -> Result<Beepy, Error> {
         let authorization = authorization(&self.api_key)?;
         let base = checked_base_url(&self.base_url)?;
         if self.timeout.is_zero() {
             return Err(Error::config("timeout: the time limit must be above 0"));
         }
         let user_agent = user_agent(&self.user_agent)?;
-
-        // The key must go to no other address, and one try must be one request.
-        let mut http =
-            reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never());
-        if is_this_machine(&base) {
-            http = http.no_proxy(); // such a call may be plain HTTP, and a proxy could read the key
-        }
-        #[cfg(beepy_kit)]
-        if let Some(certificate) = self.root_certificate {
-            http = http.tls_certs_merge([certificate]);
-        }
-        let http = http.build().map_err(|_| Error::config("this platform gives no HTTP client with TLS"))?;
-
+        let network = network(&self, &base)?;
         Ok(Beepy {
             core: Arc::new(Core {
-                http,
+                network,
                 authorization,
                 user_agent,
                 origin: base.origin().ascii_serialization(),
@@ -242,6 +241,20 @@ impl BeepyBuilder {
                 clock: self.clock,
             }),
         })
+    }
+
+    fn real_network(&self, base: &Url) -> Result<Network, Error> {
+        // The key must go to no other address, and one try must be one request.
+        let mut http =
+            reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never());
+        if is_this_machine(base) {
+            http = http.no_proxy(); // such a call may be plain HTTP, and a proxy could read the key
+        }
+        #[cfg(beepy_kit)]
+        if let Some(certificate) = &self.root_certificate {
+            http = http.tls_certs_merge([certificate.clone()]);
+        }
+        http.build().map(Network::Real).map_err(|_| Error::config("this platform gives no HTTP client with TLS"))
     }
 }
 

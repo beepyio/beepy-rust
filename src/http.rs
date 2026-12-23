@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 use std::io;
 use std::time::Duration;
 
-use reqwest::Method;
 use reqwest::header::{AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT};
+use reqwest::{Method, Url};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -20,6 +20,14 @@ use crate::{ApiError, Ask, Error, NetworkError, Problem, RawResponse};
 
 /// The largest answer that is read. No answer of the API comes near it, and a larger one could fill the memory.
 const LARGEST_BODY: usize = 32 * 1024 * 1024;
+
+/// Where a client sends its requests.
+pub(crate) enum Network {
+    Real(reqwest::Client),
+    /// Holds nothing that could open a connection.
+    #[cfg(feature = "testing")]
+    Fake(std::sync::Arc<crate::testing::Script>),
+}
 
 /// One call of the API, whatever the number of its tries.
 pub(crate) struct Call {
@@ -198,7 +206,7 @@ impl Core {
         let limit = call.timeout.unwrap_or(self.timeout);
         let answer = match tokio::time::timeout(limit, self.round_trip(request)).await {
             Ok(Ok(answer)) => answer,
-            Ok(Err(error)) => return Err(self.no_answer(reason_of(&error)).into()),
+            Ok(Err(reason)) => return Err(self.no_answer(reason).into()),
             Err(_) => return Err(self.no_answer(TIMEOUT).into()),
         };
         match (answer.status, &answer.body) {
@@ -209,35 +217,50 @@ impl Core {
         }
     }
 
-    fn request(&self, call: &Call) -> Result<reqwest::Request, Error> {
-        let mut request = self
-            .http
-            .request(call.method.clone(), format!("{}{}", self.base_url, call.path))
-            .header(AUTHORIZATION, self.authorization.clone())
-            .header(USER_AGENT, self.user_agent.clone());
-        if let Some(body) = &call.body {
-            request = request.header(CONTENT_TYPE, "application/json").body(body.clone());
-        }
+    pub(crate) fn request(&self, call: &Call) -> Result<reqwest::Request, Error> {
+        let url = Url::parse(&format!("{}{}", self.base_url, call.path))
+            .map_err(|_| Error::config("the path of the request is not valid"))?;
+        let mut request = reqwest::Request::new(call.method.clone(), url);
+        let headers = request.headers_mut();
+        headers.insert(AUTHORIZATION, self.authorization.clone());
+        headers.insert(USER_AGENT, self.user_agent.clone());
         if let Some(key) = &call.idempotency_key {
-            request = request.header("idempotency-key", key.clone());
+            headers.insert("idempotency-key", key.clone());
         }
-        request.build().map_err(|_| Error::config("the method or the path of the request is not valid"))
+        if let Some(body) = &call.body {
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            *request.body_mut() = Some(body.clone().into());
+        }
+        Ok(request)
     }
 
-    async fn round_trip(&self, request: reqwest::Request) -> Result<Answer, reqwest::Error> {
-        let mut response = self.http.execute(request).await?;
-        let status = response.status();
-        if status.is_redirection() {
-            return Ok(Answer { status: status.as_u16(), headers: HeaderMap::new(), body: None }); // whatever its body does
+    /// Gives the reason when no whole answer came.
+    async fn round_trip(&self, request: reqwest::Request) -> Result<Answer, String> {
+        match &self.network {
+            Network::Real(client) => answer_from(client, request).await.map_err(|error| reason_of(&error)),
+            #[cfg(feature = "testing")]
+            Network::Fake(script) => script.reply(&request).map(|(status, body)| Answer {
+                status,
+                headers: HeaderMap::new(),
+                body: Some(body),
+            }),
         }
-        let headers = std::mem::take(response.headers_mut());
-        let body = body_of(&mut response, is_packed(&headers)).await?;
-        Ok(Answer { status: status.as_u16(), headers, body })
     }
 
     fn no_answer(&self, reason: impl Into<String>) -> Error {
         Error::Network(NetworkError { url: self.origin.clone(), reason: reason.into() })
     }
+}
+
+async fn answer_from(client: &reqwest::Client, request: reqwest::Request) -> Result<Answer, reqwest::Error> {
+    let mut response = client.execute(request).await?;
+    let status = response.status();
+    if status.is_redirection() {
+        return Ok(Answer { status: status.as_u16(), headers: HeaderMap::new(), body: None }); // whatever its body does
+    }
+    let headers = std::mem::take(response.headers_mut());
+    let body = body_of(&mut response, is_packed(&headers)).await?;
+    Ok(Answer { status: status.as_u16(), headers, body })
 }
 
 /// Reads the body, or gives `None` as soon as it is known to be too large or packed.
@@ -338,7 +361,7 @@ fn push_encoded(path: &mut String, text: &str) {
 }
 
 /// A UUID of version 4 from the secure random source of the platform.
-fn random_uuid() -> Option<String> {
+pub(crate) fn random_uuid() -> Option<String> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).ok()?;
     let number = u128::from_be_bytes(bytes) & !(0xF << 76) | (4 << 76); // the version
