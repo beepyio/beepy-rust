@@ -25,11 +25,7 @@ impl Asks {
         let call = Call::new(Method::POST, "/v1/asks").json(&ask)?.idempotent(ask.idempotency_key.as_deref())?;
         let answer = self.core.send(call).await?;
         let replayed = answer.is_replayed(ask.idempotency_key.as_deref());
-        let created = Ask { replayed, ..answer.object()? };
-        if ask_path(&created.id, "").is_err() {
-            return Err(answer.unusable()); // nobody could say which ask it is
-        }
-        Ok(created)
+        Ok(Ask { replayed, ..answer.written(|ask: &Ask| &ask.id)? })
     }
 
     /// Reads an ask.

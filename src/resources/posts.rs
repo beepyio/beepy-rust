@@ -24,7 +24,7 @@ impl Posts {
         let call = Call::new(Method::POST, "/v1/posts").json(&post)?.idempotent(post.idempotency_key.as_deref())?;
         let answer = self.core.send(call).await?;
         let replayed = answer.is_replayed(post.idempotency_key.as_deref());
-        Ok(PostWriteResult { replayed, ..answer.object()? })
+        Ok(PostWriteResult { replayed, ..answer.written(|post: &PostWriteResult| &post.id)? })
     }
 
     /// Reads a post.
@@ -48,7 +48,7 @@ impl Posts {
     /// # Errors
     /// [`Error::Config`] for an ID that is empty, `.` or `..`, [`Error::Api`] or [`Error::Network`].
     pub async fn resolve(&self, post_id: &str) -> Result<Post, Error> {
-        self.core.send(Call::new(Method::POST, post_path(post_id, "/resolve")?)).await?.object()
+        self.core.send(Call::new(Method::POST, post_path(post_id, "/resolve")?)).await?.written(|post: &Post| &post.id)
     }
 
     /// Takes a post back.

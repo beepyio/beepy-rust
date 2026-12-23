@@ -28,7 +28,7 @@ impl Runs {
         let key = run.idempotency_key.as_deref();
         let answer = self.core.send(Call::new(Method::POST, "/v1/runs").json(&run)?.idempotent(key)?).await?;
         let was_there = answer.status == 200;
-        Ok(Run { replayed: was_there || answer.is_replayed(key), ..answer.object()? })
+        Ok(Run { replayed: was_there || answer.is_replayed(key), ..answer.written(|run: &Run| &run.id)? })
     }
 
     /// Reads a run.
@@ -64,7 +64,7 @@ impl Runs {
         let key = end.idempotency_key.as_deref();
         let call = Call::new(Method::POST, run_path(run, "/end")?).json(&end)?.idempotent(key)?;
         let answer = self.core.send(call).await?;
-        Ok(Run { replayed: answer.is_replayed(key), ..answer.object()? })
+        Ok(Run { replayed: answer.is_replayed(key), ..answer.written(|run: &Run| &run.id)? })
     }
 }
 

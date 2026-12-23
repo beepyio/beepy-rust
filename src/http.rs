@@ -124,6 +124,13 @@ impl Answer {
         self.body.as_deref().and_then(read::object).ok_or_else(|| self.unusable())
     }
 
+    /// The object that a write made or changed. One without an ID is an error: nobody could say which one it is.
+    pub(crate) fn written<T: Read>(&self, id_of: impl Fn(&T) -> &str) -> Result<T, Error> {
+        self.object().and_then(|written: T| {
+            if in_path("", "id", id_of(&written), "").is_ok() { Ok(written) } else { Err(self.unusable()) }
+        })
+    }
+
     /// The ask that was asked for. Another one is an error, because its answer must never count for this one.
     pub(crate) fn ask(&self, ask_id: &str) -> Result<Ask, Error> {
         self.object()
@@ -155,7 +162,7 @@ impl Answer {
     }
 
     /// The error for a 2xx that is not what the call returns.
-    pub(crate) fn unusable(&self) -> Error {
+    fn unusable(&self) -> Error {
         self.error(None)
     }
 

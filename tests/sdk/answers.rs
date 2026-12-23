@@ -105,6 +105,37 @@ async fn an_ask_made_without_an_id_is_an_error_of_the_api() {
 }
 
 #[tokio::test]
+async fn a_write_that_returns_no_id_is_an_error_of_the_api() {
+    for id in [r#""id":"","#, r#""id":".","#, r#""id":"..","#, r#""id":null,"#, ""] {
+        let body = format!(r#"{{{id}"title":"x","outcome":"created","status":"succeeded"}}"#);
+        let server = Server::start(answer("201 Created", "", &body), Duration::ZERO).await;
+        let beepy = client_of(&server);
+        let nothing = (201, "http_201".to_owned());
+        assert_eq!(api_error(beepy.posts().create(PostCreate::new("x")).await), nothing, "{body}");
+        assert_eq!(api_error(beepy.posts().resolve("p").await), nothing, "{body}");
+        assert_eq!(api_error(beepy.runs().start(RunStart::new("r", "x")).await), nothing, "{body}");
+        assert_eq!(api_error(beepy.runs().end("r", RunEnd::new(RunResult::Succeeded)).await), nothing, "{body}");
+        assert_eq!(server.heard().len(), 4, "{body}"); // each is final
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_status_is_no_approval_and_no_answer() {
+    for status in ["approved", "Answered", "answered ", "ANSWERED", "completed"] {
+        let body = format!(r#"{{"id":"a",{}}}"#, APPROVED.replacen("answered", status, 1));
+        let server = Server::start(ok(&body), Duration::ZERO).await;
+        let beepy = client_of(&server);
+        assert!(!beepy.asks().get("a").await.unwrap().approved(), "{status}");
+        let waited = beepy.asks().wait_for_answer("a", WaitOptions::new()).await.unwrap();
+        let sent = beepy.asks().create_and_wait(AskCreate::new("x", []), WaitOptions::new()).await.unwrap();
+        for result in [waited, sent] {
+            assert!(!result.approved() && !result.approved_with("confirm", "approve"), "{status}");
+            assert_eq!(result.end, WaitEnd::Unknown(status.to_owned()));
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_ask_in_a_refused_cancel_may_be_any() {
     let problem = format!(r#"{{"code":"already_answered","title":"X","ask":{{{APPROVED}}}}}"#);
     let server = Server::start(answer("409 Conflict", "", &problem), Duration::ZERO).await;
