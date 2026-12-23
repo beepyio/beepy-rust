@@ -53,7 +53,7 @@ cargo add beepy
 cargo add tokio --features macros,rt-multi-thread
 ```
 
-You need Rust 1.96 or newer and the **Beepy mobile app** on your phone. The SDK is async: the examples run on Tokio.
+You need Rust 1.96 or newer and the **Beepy mobile app** on your phone. The SDK is async and runs on Tokio.
 
 ## API key
 
@@ -66,13 +66,15 @@ use std::time::Duration;
 let beepy = Beepy::from_env()?;
 ```
 
+The examples stand inside an async function that returns a `Result`, such as `#[tokio::main] async fn main() -> Result<(), Box<dyn std::error::Error>>`.
+
 ## First post
 
 ```rust
 let post = beepy.posts().create(PostCreate::new("Deploy finished").text("api v2.4.1 is live")).await?;
 ```
 
-It reaches your Beepy workspace, not your own app's users. A key for several channels also needs the channel's ID.
+It reaches your Beepy workspace, not your own app's users. A key for several channels and no default channel also needs `.channel_id(…)`.
 
 ## Ask and wait for the answer
 
@@ -86,7 +88,7 @@ let result = beepy.asks().create_and_wait(ask, WaitOptions::new().timeout(Durati
 if result.approved() { /* deploy */ }
 ```
 
-`approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `answered_as` and `source` in the answer when they must not.
+`approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `answered_as` and `source` in `result.ask.answer` when they must not.
 
 ## Report a run
 
@@ -106,9 +108,11 @@ Beepy signs every webhook event. Check the raw body before you parse it. An even
 let event = Webhook::new(&secret)?.verify(&raw_body, &WebhookHeaders { id, timestamp, signature })?;
 ```
 
+`id`, `timestamp` and `signature` are the headers `webhook-id`, `webhook-timestamp` and `webhook-signature`, each a `String`.
+
 ## Errors and retries
 
-Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once. When no answer came, the error is `beepy::Error::Network`.
+Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once. When the API sends no response, as after a timeout, the error is `beepy::Error::Network`.
 
 ```rust
 match beepy.posts().create(PostCreate::new("Deploy finished")).await {
@@ -120,7 +124,7 @@ match beepy.posts().create(PostCreate::new("Deploy finished")).await {
 
 ## Test your code
 
-Test your code with no network, no API key and no real wait. Give it `fake.client()` and say what the person answers.
+Test your code with no network, no API key and no real wait. Give it `fake.client()` and say what the person answers. This example is a file in `tests/`, with the first `use` line of this page on top: only tests have `beepy::testing`.
 
 ```rust
 use beepy::testing::FakeBeepy;  // beepy = { version = "0.1", features = ["testing"] } in [dev-dependencies]
@@ -161,4 +165,4 @@ Rust 1.96 and newer. An old version is dropped only in a minor release. While th
 - **Help:** [Beepy support](https://beepy.io/support) for your account or delivery; [issues](https://github.com/beepyio/beepy-rust/issues) for a bug in this SDK.
 - **Security:** report problems privately, as [`SECURITY.md`](https://github.com/beepyio/beepy-rust/blob/main/SECURITY.md) describes.
 - **Privacy and terms:** [Privacy Policy](https://beepy.io/privacy) · [Terms of Service](https://beepy.io/terms)
-- **License:** [MIT](https://github.com/beepyio/beepy-rust/blob/main/LICENSE). The Beepy name and logos are trademarks of Joystery Ltd and are not covered by it. Rust logo by the Rust Foundation, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Not affiliated with Beepy.
+- **License:** [MIT](https://github.com/beepyio/beepy-rust/blob/main/LICENSE). The Beepy name and logos are trademarks of Joystery Ltd and are not covered by it. Rust logo by the Rust Foundation, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Beepy is not affiliated with the Rust Foundation.

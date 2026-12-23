@@ -96,7 +96,8 @@ request! {
         collapse_key: String [impl Into<String>, Into::into],
         /// How long the push may still be delivered, in seconds.
         expires_in: i64 [i64, Into::into],
-        /// A text, or a value that is sent as JSON.
+        /// A text, or a value that is sent as JSON. Bytes would be sent as a list of numbers: make a text of them first,
+        /// with [`String::from_utf8_lossy`].
         body: Value [impl Into<Value>, Into::into],
         /// What the body is. Left out, the API works it out from the body.
         body_type: BodyType [BodyType, Into::into],
@@ -158,7 +159,8 @@ request! {
         tags: Vec<String> [impl IntoIterator<Item = impl Into<String>>, texts],
         /// Its meaning, shown as a color.
         tone: Tone [Tone, Into::into],
-        /// A text, or a value that is sent as JSON.
+        /// A text, or a value that is sent as JSON. Bytes would be sent as a list of numbers: make a text of them first,
+        /// with [`String::from_utf8_lossy`].
         body: Value [impl Into<Value>, Into::into],
         /// What the body is. Left out, the API works it out from the body.
         body_type: BodyType [BodyType, Into::into],
@@ -236,7 +238,8 @@ request! {
         text: String [impl Into<String>, Into::into],
         /// The main link, https only.
         url: String [impl Into<String>, Into::into],
-        /// A text, or a value that is sent as JSON.
+        /// A text, or a value that is sent as JSON. Bytes would be sent as a list of numbers: make a text of them first,
+        /// with [`String::from_utf8_lossy`].
         body: Value [impl Into<Value>, Into::into],
         /// What the body is. Left out, the API works it out from the body.
         body_type: BodyType [BodyType, Into::into],
