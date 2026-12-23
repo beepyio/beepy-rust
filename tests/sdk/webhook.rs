@@ -12,13 +12,16 @@ use sha2::Sha256;
 
 use crate::support::DECIMAL;
 
-/// Made up.
-const SECRET_KEY: &[u8] = b"kit-example-key-not-a-real-one!!";
 const NOW: u64 = 1_796_271_790;
 pub const EVENT: &[u8] = br#"{"type":"post.confirmed","timestamp":"2026-12-03T04:22:40Z","data":{}}"#;
 
+/// Made up: 32 characters in a row, from `A` on.
+fn secret_key() -> Vec<u8> {
+    (b'A'..).take(32).collect()
+}
+
 pub fn secret() -> String {
-    format!("whsec_{}", BASE64.encode(SECRET_KEY))
+    format!("whsec_{}", BASE64.encode(secret_key()))
 }
 
 fn signature(key: &[u8], id: &str, timestamp: &str, payload: &[u8]) -> String {
@@ -29,7 +32,7 @@ fn signature(key: &[u8], id: &str, timestamp: &str, payload: &[u8]) -> String {
 }
 
 pub fn signed(timestamp: &str, payload: &[u8]) -> WebhookHeaders {
-    let signature = signature(SECRET_KEY, "msg_1", timestamp, payload);
+    let signature = signature(&secret_key(), "msg_1", timestamp, payload);
     WebhookHeaders { id: "msg_1".into(), timestamp: timestamp.into(), signature }
 }
 
@@ -67,7 +70,7 @@ fn a_tolerance_of_your_own_counts() {
     }
     let error = webhook.tolerance(Duration::ZERO).unwrap_err();
     assert!(matches!(&error, Error::Config(_)) && error.to_string().starts_with("tolerance: "), "{error:?}");
-    assert!(!format!("{error:?}").contains(&BASE64.encode(SECRET_KEY)), "{error:?}");
+    assert!(!format!("{error:?}").contains(&BASE64.encode(secret_key())), "{error:?}");
 }
 
 #[test]
@@ -87,7 +90,7 @@ fn a_secret_that_signs_nothing_is_refused_and_not_quoted() {
     for secret in ["", " \n", "whsec_", " whsec_ ", "whsec_a-secret", "whsec_====", "whsec_whsec_AAAA", "WHSEC_AAAA"] {
         let error = Webhook::new(secret).unwrap_err();
         assert!(!format!("{error:?} {error}").contains("a-secret"), "{error:?}");
-        assert_eq!(reason::<()>(Err(error)), "bad_secret", "{secret}");
+        assert_eq!(reason::<()>(Err(error)), "bad_secret");
     }
 }
 
@@ -95,8 +98,8 @@ fn a_secret_that_signs_nothing_is_refused_and_not_quoted() {
 fn no_printed_form_holds_the_secret() {
     let printed = format!("{:?} {:#?}", webhook(), webhook());
     assert!(printed.contains("tolerance: 300s"), "{printed}");
-    let numbers = format!("{SECRET_KEY:?}");
-    for part in [&BASE64.encode(SECRET_KEY)[..8], "kit-example", numbers.trim_matches(['[', ']'])] {
+    let numbers = format!("{:?}", secret_key());
+    for part in [&BASE64.encode(secret_key())[..8], "ABCDEFGH", numbers.trim_matches(['[', ']'])] {
         assert!(!printed.contains(part), "{printed}");
     }
 }
