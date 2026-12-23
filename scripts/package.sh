@@ -11,7 +11,7 @@ set -euo pipefail
 
 fail() { echo "package: $1" >&2; exit 1; }
 
-# A new program that takes the crate from the place in $1.
+# A new program that takes the crate from the place in $1, and the fake for its tests.
 new_user() {
   mkdir -p "$work/user/src"
   cat > "$work/user/Cargo.toml" <<MANIFEST
@@ -22,11 +22,21 @@ edition = "2024"
 
 [dependencies]
 beepy = { version = "=$version"$1 }
+
+[dev-dependencies]
+beepy = { version = "=$version"$1, features = ["testing"] }
 MANIFEST
   cat > "$work/user/src/main.rs" <<'PROGRAM'
 fn main() {
     let client = beepy::Beepy::new("bpy_test_made_up").expect("a client");
     println!("{client:?}");
+}
+
+#[test]
+fn the_package_has_the_fake() {
+    let fake = beepy::testing::FakeBeepy::new();
+    fake.approve();
+    assert!(format!("{:?}", fake.client()).contains("beepy.invalid") && fake.sent().is_empty());
 }
 PROGRAM
 }
@@ -44,7 +54,7 @@ build() {
   if grep -qx 'src/kit\.rs' <<< "$files"; then fail "the hooks of the tests are in the package"; fi
   tar -xzf "$work/target/package/$crate" -C "$work"
   new_user ", path = \"../beepy-$version\""
-  (cd "$work/user" && cargo run --quiet --target-dir "$work/target")
+  (cd "$work/user" && cargo run --quiet --target-dir "$work/target" && cargo test --quiet --target-dir "$work/target")
   mkdir -p "$folder"
   cp "$work/target/package/$crate" "$folder/"
   echo "$crate can be used"
