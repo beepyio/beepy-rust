@@ -23,9 +23,9 @@ const EXAMPLES: [&str; 5] = [
 ];
 
 #[rustfmt::skip]
-#[allow(unused_variables)]
+#[allow(unused_variables, unused_imports)] // the tests of the reader need `Error`
 async fn the_whole_readme(secret: String, raw_body: Vec<u8>, id: String, timestamp: String, signature: String) -> Result<(), Box<dyn Error>> {
-    use beepy::{AskCreate, AskOption, AskQuestion, Beepy, PostCreate, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions, Webhook, WebhookHeaders};
+    use beepy::{AskCreate, AskOption, AskQuestion, Beepy, Error, PostCreate, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions, Webhook, WebhookHeaders};
     use std::time::Duration;
 
     let beepy = Beepy::from_env()?;
@@ -76,6 +76,21 @@ fn the_code_of_the_readme_is_the_code_that_runs() {
         assert!(trimmed(THIS_FILE).contains(block) || with_tests.contains(block), "not run:\n{block}");
         // The first one imports what all of them need; an example imports only its own.
         assert!(number == 0 || examples.iter().any(|example| example.contains(block)), "in no example:\n{block}");
+    }
+}
+
+/// A reader who copies a block needs no other import than the one at the top of the README.
+#[test]
+fn the_readme_imports_what_its_code_uses() {
+    let imported = |source: &str| -> Vec<String> {
+        let (_, names) = source.split_once("use beepy::{").unwrap();
+        names.split_once("};").unwrap().0.split(',').map(|name| name.trim().to_owned()).collect()
+    };
+    let in_readme = imported(README);
+    for example in EXAMPLES {
+        for name in imported(example) {
+            assert!(in_readme.contains(&name), "{name}");
+        }
     }
 }
 

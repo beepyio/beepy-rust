@@ -60,7 +60,7 @@ You need Rust 1.96 or newer and the **Beepy mobile app** on your phone. The SDK 
 Make a key in the [web dashboard](https://app.beepy.io), in the channel's settings under **Credentials**. Keep it in the environment variable `BEEPY_API_KEY`, never in code. To send an ask and wait for its answer, the key needs the permissions `asks:write` and `own:read`.
 
 ```rust
-use beepy::{AskCreate, AskOption, AskQuestion, Beepy, PostCreate, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions, Webhook, WebhookHeaders};
+use beepy::{AskCreate, AskOption, AskQuestion, Beepy, Error, PostCreate, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions, Webhook, WebhookHeaders};
 use std::time::Duration;
 
 let beepy = Beepy::from_env()?;
@@ -149,7 +149,7 @@ async fn denied() {
 }
 ```
 
-An ask without an answer in the script fails the test. There are also `expire()`, `no_answer()`, `fail(status, code)` and `no_network()`.
+An ask without an answer in the script fails the test. A line of the script that no ask took is not reported, so check `fake.sent_asks()` too. There are also `expire()`, `no_answer()`, `fail(status, code)` and `no_network()`.
 
 To try the real API, use a test key (`bpy_test_…`) with `test_outcome`.
 
