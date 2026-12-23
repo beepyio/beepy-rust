@@ -8,9 +8,14 @@
 //! checks, its errors, its retries and its waits are the real ones; only the network and the clock behind it are not.
 //!
 //! A wrong or missing line in the test is a panic whose text names the fix. It is never an [`Error`], and every later use
-//! of the fake panics with it again, so code that catches everything cannot hide it.
+//! of the fake panics with it again. So does the end of the fake, unless the test fails already. Code that catches
+//! everything cannot hide it.
 //!
-//! The fake does not know the limits, the permissions and the checks of the API. To try these, use a test key.
+//! A line that no ask took is not reported. Look at [`sent_asks`](FakeBeepy::sent_asks) too, so that code which sends no
+//! ask fails the test.
+//!
+//! The fake does not know the limits, the permissions and the checks of the API. To try these, use a test key. Only an ask
+//! without a title or without questions is an error here too, an [`Error::Api`] with another code than the real one.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -31,7 +36,9 @@ const API_KEY: &str = "bpy_test_fake";
 /// When everything happens.
 const TIME: &str = "2026-01-01T00:00:00Z";
 /// How long a pending ask asks to wait.
-const RETRY_AFTER_S: i64 = 30;
+const RETRY_AFTER_S: u32 = 30;
+/// How many wait calls for one ask take no time.
+const SHORT_WAITS: u32 = 10;
 
 type Object = Map<String, Value>;
 
@@ -46,6 +53,7 @@ type Object = Map<String, Value>;
 pub struct FakeBeepy {
     client: Beepy,
     script: Arc<Script>,
+    _end: End,
 }
 
 impl FakeBeepy {
@@ -57,7 +65,7 @@ impl FakeBeepy {
         let Ok(client) = Beepy::builder(API_KEY).base_url(ADDRESS).build_fake(Arc::clone(&script)) else {
             unreachable!("the key and the address are good");
         };
-        Self { client, script }
+        Self { client, _end: End(Arc::clone(&script)), script }
     }
 
     /// The client to give to your code.
@@ -204,6 +212,17 @@ impl fmt::Debug for FakeBeepy {
     }
 }
 
+/// The end of a fake: it panics when there was a mistake in the test, unless the test fails already.
+struct End(Arc<Script>);
+
+impl Drop for End {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.0.with(|_| Ok(()));
+        }
+    }
+}
+
 /// Something your code sent.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -266,7 +285,11 @@ struct State {
     sent: Vec<SentRequest>,
     /// How many IDs were given out.
     ids: u64,
-    /// The time since the fake was made. Only the sleeps of the SDK move it.
+    /// The same for the posts that show an ask or a run.
+    post_ids: u64,
+    /// How many wait calls each ask got.
+    waits: BTreeMap<String, u32>,
+    /// The time since the fake was made. The sleeps of the SDK move it, and long waits.
     clock: Duration,
     /// The first one, which every later use tells again.
     mistake: Option<String>,
@@ -335,6 +358,9 @@ impl Script {
         self.with(|state| {
             let segments: Vec<String> = path.split('/').skip(2).map(decoded).collect(); // behind /v1/
             let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+            if let ("GET", ["asks", id, "wait"]) = (method, segments.as_slice()) {
+                state.hold(id);
+            }
             let (status, body) = match state.failure_for(method, &segments) {
                 Some(Failure::NoNetwork) => return Ok(Err("the test says that there is no network".to_owned())),
                 Some(Failure::Problem { status, code }) => {
@@ -394,6 +420,17 @@ impl State {
         sent.map(|request| request.json.clone()).collect()
     }
 
+    /// The API holds a wait call open, so time passes in it. Here the first ones for an ask take none. Then each takes
+    /// twice as long as the one before, so that a wait of any length ends after a few of them.
+    fn hold(&mut self, ask_id: &str) {
+        let waits = self.waits.entry(ask_id.to_owned()).or_default();
+        *waits = waits.saturating_add(1);
+        if let Some(more @ 1..) = waits.checked_sub(SHORT_WAITS) {
+            let seconds = 2_u64.saturating_pow(more).saturating_mul(RETRY_AFTER_S.into());
+            self.clock = self.clock.saturating_add(Duration::from_secs(seconds));
+        }
+    }
+
     /// The failure that answers this request, if one does.
     fn failure_for(&self, method: &str, segments: &[&str]) -> Option<&Failure> {
         let is_read_of_own_ask = match (method, segments) {
@@ -417,7 +454,8 @@ impl State {
             }
             ("DELETE", ["posts", _]) => Some((204, None)),
             ("POST", ["asks"]) => {
-                let fields = self.new_object(json, json!({"status": "pending", "created_at": TIME}));
+                let more = json!({"post_id": self.new_post_id(), "status": "pending", "created_at": TIME});
+                let fields = self.new_object(json, more);
                 self.asks.push(FakeAsk { fields: fields.clone(), line: self.lines.pop_front(), is_cancelled: false });
                 Some((201, Some(fields)))
             }
@@ -427,7 +465,8 @@ impl State {
             },
             ("DELETE", ["asks", id]) => Some((200, Some(self.cancel_ask(id)))),
             ("POST", ["runs"]) => {
-                let run = self.new_object(json, json!({"status": "running", "started_at": TIME}));
+                let more = json!({"post_id": self.new_post_id(), "status": "running", "started_at": TIME});
+                let run = self.new_object(json, more);
                 self.runs.push(run.clone());
                 Some((201, Some(run)))
             }
@@ -435,7 +474,10 @@ impl State {
             ("PATCH", ["runs", _]) => Some((202, None)),
             ("POST", ["runs", run, "end"]) => {
                 let result = json.get("result").and_then(Value::as_str).unwrap_or("succeeded");
-                let change = json!({"status": result, "ended_at": TIME});
+                let mut change = json!({"status": result, "ended_at": TIME});
+                if find(&mut self.runs, run).is_none() {
+                    change["post_id"] = self.new_post_id().into();
+                }
                 Some((200, Some(changed(find(&mut self.runs, run), run, change))))
             }
             _ => None,
@@ -457,6 +499,12 @@ impl State {
         fields
     }
 
+    /// The ID of the post that shows an ask or a run.
+    fn new_post_id(&mut self) -> String {
+        self.post_ids += 1;
+        format!("00000000-0000-7000-9000-{:012}", self.post_ids)
+    }
+
     fn ask(&self, id: &str) -> Option<usize> {
         self.asks.iter().position(|ask| ask.fields["id"] == id)
     }
@@ -464,7 +512,8 @@ impl State {
     /// Cancels an ask, whatever its line says. One the test did not make may be from the data of the user.
     fn cancel_ask(&mut self, id: &str) -> Object {
         let at = self.ask(id).unwrap_or_else(|| {
-            self.asks.push(FakeAsk { fields: object(json!({"id": id})), line: None, is_cancelled: true });
+            let fields = object(json!({"id": id, "post_id": self.new_post_id()}));
+            self.asks.push(FakeAsk { fields, line: None, is_cancelled: true });
             self.asks.len() - 1
         });
         self.asks[at].is_cancelled = true;
@@ -633,6 +682,20 @@ mod tests {
             let slept = fake.script.now();
             let range = Duration::from_secs_f64(least_s)..Duration::from_secs_f64(below_s);
             assert!(range.contains(&slept), "{status} {code}: {slept:?}");
+        }
+    }
+
+    /// No short wait can see it: ten calls that take no time, then 60 s, 120 s and so on, for each ask by itself.
+    #[tokio::test]
+    async fn only_many_wait_calls_for_one_ask_take_time() {
+        let fake = FakeBeepy::new();
+        fake.fail(503, "service_unavailable");
+        let beepy = fake.client();
+        for (ask_id, seconds_before) in [("a", 0), ("b", 420)] {
+            for (call, seconds) in (1..=13).zip([0; 10].into_iter().chain([60, 180, 420])) {
+                beepy.asks().wait(ask_id).await.unwrap_err();
+                assert_eq!(fake.script.now(), Duration::from_secs(seconds_before + seconds), "{ask_id} {call}");
+            }
         }
     }
 

@@ -460,6 +460,7 @@ async fn play(args: &mut Args) -> Result<Value, Failure> {
         let result = caught(line(&fake, step, &outcomes)).await.unwrap_or_else(|text| Err(Failure::Mistake(text)));
         outcomes.push(outcome(result));
     }
+    let _ = panic::catch_unwind(AssertUnwindSafe(|| drop(fake))); // its end tells of a mistake again
     drop(panic::take_hook());
     Ok(Value::Array(outcomes))
 }

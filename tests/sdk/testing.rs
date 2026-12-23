@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use beepy::testing::{FakeBeepy, signed_event};
 use beepy::{
-    AskCreate, AskOption, AskQuestion, AskStatus, Error, PostCreate, PostStatus, RawRequest, RunEnd, RunResult,
-    RunStart, RunStatus, WaitEnd, WaitOptions, Webhook,
+    AskCreate, AskOption, AskQuestion, AskStatus, Beepy, Error, PostCreate, PostStatus, RawRequest, RunEnd, RunResult,
+    RunStart, RunStatus, WaitEnd, WaitOptions, WaitResult, Webhook,
 };
 use serde_json::json;
 
@@ -86,9 +86,33 @@ async fn code_that_catches_everything_cannot_hide_a_mistake() {
         mistake_now(|| fake.sent_asks()),
         mistake_now(|| fake.approve()),
         mistake_now(|| fake.fail(500, "x")),
+        mistake_now(|| drop(fake)),
     ] {
         assert_eq!(again, first);
     }
+}
+
+/// The code of a user may catch the panic, or run in a task nobody waits for. Then the end of the test tells of it.
+#[tokio::test]
+async fn a_mistake_nobody_saw_is_told_at_the_end_of_the_test() {
+    let fake = FakeBeepy::new();
+    let beepy = fake.client();
+    let _ = tokio::spawn(async move { beepy.asks().create_and_wait(ask("Ship?"), WaitOptions::new()).await }).await;
+    let told = mistake_now(move || drop(fake));
+    assert!(told.starts_with("Nobody was told how to answer the ask \"Ship?\"."), "{told}");
+
+    // A test that fails already is not told twice: a second panic would end the whole test run.
+    let own = mistake_now(|| {
+        let fake = FakeBeepy::new();
+        fake.no_network();
+        fake.approve();
+    });
+    assert!(own.starts_with("approve() stands after no_network()"), "{own}");
+
+    let fake = FakeBeepy::new();
+    fake.approve(); // a line that no ask took is no mistake
+    fake.client().posts().create(PostCreate::new("Done")).await.unwrap();
+    drop(fake);
 }
 
 #[tokio::test]
@@ -120,11 +144,13 @@ async fn the_text_of_a_mistake_names_the_fix() {
             let _ = beepy.asks().create_and_wait(create, WaitOptions::new()).await;
         });
         assert_eq!(mistake.await, text);
+        assert_eq!(mistake_now(|| drop(fake)), text);
     }
 
     let fake = FakeBeepy::new();
     let twice = mistake_now(|| fake.answer([("confirm", "deny"), ("confirm", "approve")]));
     assert!(twice.contains("\"confirm\" twice"), "{twice}");
+    assert_eq!(mistake_now(|| drop(fake)), twice);
 }
 
 #[tokio::test]
@@ -247,6 +273,68 @@ async fn a_wait_takes_no_time_and_lets_other_tasks_run() {
     let asks = beepy.asks();
     let (result, canceled) = tokio::join!(asks.wait_for_answer(&created.id, endless), asks.cancel(&created.id));
     assert_eq!((result.unwrap().end, canceled.unwrap().status), (WaitEnd::Cancelled, AskStatus::Cancelled));
+}
+
+/// However long the limit is, a wait takes a few steps. The real time limit only ends a test that would run for hours.
+#[tokio::test]
+async fn a_wait_of_any_length_ends_at_once() {
+    const YEAR: Duration = Duration::from_hours(365 * 24);
+    async fn wait(beepy: &Beepy, id: &str, limit: Duration) -> Result<WaitResult, Error> {
+        let asks = beepy.asks();
+        let wait = asks.wait_for_answer(id, WaitOptions::new().timeout(limit));
+        tokio::time::timeout(Duration::from_secs(3), wait).await.expect("the wait does not end")
+    }
+    for limit in [Duration::from_mins(10), YEAR, Duration::MAX] {
+        let fake = FakeBeepy::new();
+        fake.no_answer();
+        fake.no_answer();
+        fake.approve();
+        let beepy = fake.client();
+        for reads_before in [0, 100] {
+            let created = beepy.asks().create(ask("Ship?")).await.unwrap();
+            for _ in 0..reads_before {
+                assert_eq!(beepy.asks().wait(&created.id).await.unwrap().retry_after_s, Some(30));
+            }
+            let result = wait(&beepy, &created.id, limit).await.unwrap();
+            assert_eq!((result.end, result.ask.retry_after_s), (WaitEnd::Open, Some(30)), "{limit:?}");
+        }
+        let created = beepy.asks().create(ask("Ship?")).await.unwrap();
+        assert!(wait(&beepy, &created.id, limit).await.unwrap().approved(), "{limit:?}"); // the clock is far ahead now
+
+        for code in ["service_unavailable", "feature_paused"] {
+            let fake = FakeBeepy::new();
+            fake.fail(503, code);
+            assert_eq!(api_error(wait(&fake.client(), "a", limit).await), (503, code.to_owned()), "{limit:?}");
+        }
+        let fake = FakeBeepy::new();
+        fake.no_network();
+        network_reason(wait(&fake.client(), "a", limit).await);
+    }
+}
+
+/// The API never leaves the post of an ask or a run out, so code may resolve it.
+#[tokio::test]
+async fn an_ask_and_a_run_have_a_post() {
+    let fake = FakeBeepy::new();
+    fake.approve();
+    let beepy = fake.client();
+    let asked = beepy.asks().create(ask("Ship?")).await.unwrap();
+    assert_eq!(asked.post_id, "00000000-0000-7000-9000-000000000001");
+    assert_eq!(beepy.asks().get(&asked.id).await.unwrap().post_id, asked.post_id);
+    assert_eq!(beepy.asks().cancel(&asked.id).await.unwrap().post_id, asked.post_id);
+    assert_eq!(beepy.posts().resolve(&asked.post_id).await.unwrap().id, asked.post_id);
+    let run = beepy.runs().start(RunStart::new("backup", "Backup")).await.unwrap();
+    let ended = beepy.runs().end("backup", RunEnd::new(RunResult::Failed)).await.unwrap();
+    assert_eq!(ended.post_id, run.post_id);
+
+    // These are from the data of the user.
+    let canceled = beepy.asks().cancel("a").await.unwrap();
+    assert_eq!(beepy.asks().get("a").await.unwrap().post_id, canceled.post_id);
+    let other_run = beepy.runs().end("r", RunEnd::new(RunResult::Failed)).await.unwrap();
+    let post = beepy.posts().create(PostCreate::new("Done")).await.unwrap();
+    let ids = BTreeSet::from([&asked.post_id, &run.post_id, &canceled.post_id, &other_run.post_id, &post.id]);
+    assert!(ids.len() == 5 && ids.iter().all(|id| id.starts_with("00000000-0000-7000-")), "{ids:?}");
+    assert_eq!(post.id, "00000000-0000-7000-8000-000000000003"); // the third thing the test made
 }
 
 #[test]
