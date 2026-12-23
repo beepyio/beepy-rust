@@ -1,0 +1,60 @@
+[package]
+name = "beepy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Get a ping on your phone when your Rust service needs you: the Beepy SDK for Rust."
+license = "MIT"
+homepage = "https://beepy.io"
+repository = "https://github.com/beepyio/beepy-rust"
+documentation = "https://docs.beepy.io/sdks/rust"
+readme = "README.md"
+keywords = ["beepy", "notifications", "push", "approval", "webhook"]
+categories = ["api-bindings"]
+include = ["/src/**/*.rs", "!/src/kit.rs", "/build.rs", "/README.md", "/CHANGELOG.md", "/LICENSE"]
+
+[dependencies]
+base64 = "0.23.1"
+getrandom = "0.4.4"
+hmac = "0.13.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
+serde = { version = "1.0.230", features = ["derive"] }
+# Without the feature, a decimal in free data can come back with another last digit.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sha2 = "0.11.3"
+tokio = { version = "1.55.0", features = ["time"] }
+
+[features]
+# The module `testing`, a fake for tests. Switch it on in [dev-dependencies] only. It needs no other crate.
+testing = []
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+
+[[example]]
+name = "kit_driver"
+required-features = ["testing"]
+
+[[example]]
+name = "testing"
+required-features = ["testing"]
+test = true
+
+# Writes api.txt.
+[[example]]
+name = "api"
+path = "scripts/api.rs"
+
+[package.metadata.docs.rs]
+features = ["testing"]
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+# Set by .cargo/config.toml in this repository alone: it opens the sleep and the clock to the tests.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(beepy_kit)"] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

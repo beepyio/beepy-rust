@@ -1,0 +1,15 @@
+# cargo-deny: what a dependency may be. `cargo deny check`
+
+[graph]
+all-features = true
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "Unicode-3.0"]
+
+[bans]
+multiple-versions = "allow" # the crates below reqwest decide that
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
