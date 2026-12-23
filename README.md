@@ -72,6 +72,8 @@ let result = beepy.asks().create_and_wait(ask, WaitOptions::new().timeout(Durati
 if result.approved() { /* deploy */ }
 ```
 
+Asks need a paid plan (Pro or higher).
+
 `approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `answered_as` and `source` in `result.ask.answer` when they must not.
 
 ## Report a run
