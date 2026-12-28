@@ -12,8 +12,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use beepy::{AskCreate, Beepy, BeepyBuilder, Error, PostCreate, RawRequest, RunEnd, RunResult, WaitOptions};
+use tokio::io::AsyncWriteExt as _;
 
-use crate::support::{KEY, Server, network_reason, ok, without_waiting};
+use crate::support::{KEY, Server, network_reason, ok, request_on, without_waiting};
 
 const LONG: Duration = Duration::from_secs(60);
 
@@ -132,6 +133,41 @@ fn a_connection_closed_in_a_pause_costs_no_try() {
         runtime.block_on(let_pass(Duration::from_secs(31)));
     }
     server.join().unwrap();
+}
+
+/// Kept connections can die without a sign, as after a change of the network. Every try on one of them is lost, so there
+/// must be fewer of them than tries.
+#[tokio::test]
+async fn connections_that_went_silent_do_not_cost_a_post() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let all_there = Arc::new(tokio::sync::Barrier::new(10));
+    tokio::spawn(async move {
+        for number in 0..usize::MAX {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let all_there = Arc::clone(&all_there);
+            tokio::spawn(async move {
+                request_on(&mut stream).await;
+                if number < 10 {
+                    all_there.wait().await; // so that each of the first calls has a connection of its own
+                }
+                let _ = stream.write_all(b"HTTP/1.1 201 Created\r\ncontent-length: 10\r\n\r\n{\"id\":\"p\"}").await;
+                tokio::time::sleep(LONG).await; // open, but nobody reads from it again
+            });
+        }
+    });
+    let beepy =
+        without_waiting(Beepy::builder(KEY).base_url(&address)).timeout(Duration::from_secs(1)).build().unwrap();
+    let calls: Vec<_> = (0..10)
+        .map(|_| {
+            let beepy = beepy.clone();
+            tokio::spawn(async move { beepy.posts().create(PostCreate::new("x")).await })
+        })
+        .collect();
+    for call in calls {
+        call.await.unwrap().unwrap();
+    }
+    assert_eq!(beepy.posts().create(PostCreate::new("y")).await.unwrap().id, "p");
 }
 
 /// Moves the clock of the runtime and lets nothing else run.
