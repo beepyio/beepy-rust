@@ -20,6 +20,9 @@ const DEFAULT_MAX_TRIES: u32 = 3;
 /// How long a connection without a call is kept. A server closes one after a while, and a runtime that rests between two
 /// calls does not notice: the next call would lose a try on it.
 const LONGEST_IDLE: Duration = Duration::from_secs(30);
+/// How many connections without a call are kept. They can die without a sign, as after a change of the network, and each
+/// dead one costs a try: one fewer than [`DEFAULT_MAX_TRIES`] leaves the last try a new connection.
+const MOST_IDLE: usize = 2;
 
 const ENV_API_KEY: &str = "BEEPY_API_KEY";
 const ENV_BASE_URL: &str = "BEEPY_API_URL";
@@ -251,7 +254,8 @@ impl BeepyBuilder {
         let mut http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .pool_idle_timeout(LONGEST_IDLE);
+            .pool_idle_timeout(LONGEST_IDLE)
+            .pool_max_idle_per_host(MOST_IDLE);
         if is_this_machine(base) {
             http = http.no_proxy(); // such a call may be plain HTTP, and a proxy could read the key
         }

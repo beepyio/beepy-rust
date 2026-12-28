@@ -58,7 +58,7 @@ The examples stand inside an async function that returns a `Result`, such as `#[
 let post = beepy.posts().create(PostCreate::new("Deploy finished").text("api v2.4.1 is live")).await?;
 ```
 
-It reaches your Beepy workspace, not your own app's users. A key for several channels and no default channel also needs `.channel_id(…)`.
+It reaches your Beepy workspace, not your own app's users. To reach your app's own users, with their consent, there is [Beepy Connect](https://docs.beepy.io/connect). A key for several channels and no default channel also needs `.channel_id(…)`.
 
 ## Ask and wait for the answer
 
@@ -72,7 +72,9 @@ let result = beepy.asks().create_and_wait(ask, WaitOptions::new().timeout(Durati
 if result.approved() { /* deploy */ }
 ```
 
-`approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `answered_as` and `source` in `result.ask.answer` when they must not.
+Asks need a paid plan (Pro or higher).
+
+`approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `answered_as` and `source` in `result.ask.answer` when they must not. An idempotency key of your own belongs to one ask: a used one returns the old ask with its old answer.
 
 ## Report a run
 
