@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Joystery Ltd
+
+//! What an ask shows of the thing that a yes starts, compared with what was sent.
+
+use crate::{AskDetails, AskDetailsInput, Error};
+
+/// Refuses a line that the API would change: it could not be compared with what comes back, and the ask would be on a
+/// phone by then. What runs is sent as it is, and the API refuses what it cannot show.
+pub(crate) fn check(details: &AskDetailsInput) -> Result<(), Error> {
+    let lines = [
+        ("about", &details.about),
+        ("where_", &details.where_),
+        ("changes", &details.changes),
+        ("checks", &details.checks),
+    ];
+    match lines.into_iter().find(|(_, line)| line.as_deref().is_some_and(|line| !is_shown_as_sent(line))) {
+        None => Ok(()),
+        Some((name, _)) => Err(Error::config(format!(
+            "details.{name}: it must be one line, not empty, without spaces at its ends and characters nobody sees"
+        ))),
+    }
+}
+
+/// Whether an ask shows exactly the details that were sent, with nothing added. Only the ID in `replaces` may change
+/// its case.
+pub(crate) fn is_shown(shown: &AskDetails, sent: &AskDetailsInput) -> bool {
+    let has_replaces = match (&shown.replaces, &sent.replaces) {
+        (Some(shown), Some(sent)) => shown.eq_ignore_ascii_case(sent),
+        (shown, sent) => shown == sent,
+    };
+    has_replaces
+        && shown.runs == sent.runs
+        && shown.runs_kind == sent.runs_kind
+        && shown.about == sent.about
+        && shown.where_ == sent.where_
+        && shown.changes == sent.changes
+        && shown.checks == sent.checks
+        && shown.permanent == sent.permanent.unwrap_or_default()
+        && shown.tied == sent.tied.unwrap_or_default()
+        && shown.hidden_parts == sent.hidden_parts.unwrap_or_default()
+}
+
+/// Whether the API leaves a line as it is.
+fn is_shown_as_sent(line: &str) -> bool {
+    if line.is_empty() || line.starts_with(' ') || line.ends_with(' ') {
+        return false;
+    }
+    let mut before = '\0';
+    line.chars().all(|character| {
+        let follows = std::mem::replace(&mut before, character);
+        match character {
+            '\u{fe00}'..='\u{fe0f}' => is_in(SYMBOLS, follows), // it says how the symbol before it looks
+            _ => !is_in(UNSEEN, character),
+        }
+    })
+}
+
+fn is_in(ranges: &[(u32, u32)], character: char) -> bool {
+    let code = u32::from(character);
+    let after = ranges.partition_point(|&(first, _)| first <= code);
+    after > 0 && code <= ranges[after - 1].1
+}
+
+/// The characters that the API takes out of a line, wherever they stand: the categories Cc, Cf, Zl and Zp of Unicode
+/// 17, and letters and marks that nobody sees. A character that a later Unicode adds is found when the ask comes back
+/// without it.
+#[rustfmt::skip]
+const UNSEEN: &[(u32, u32)] = &[
+    (0x0000, 0x001f), (0x007f, 0x009f), (0x00ad, 0x00ad), (0x034f, 0x034f), (0x0600, 0x0605), (0x061c, 0x061c),
+    (0x06dd, 0x06dd), (0x070f, 0x070f), (0x0890, 0x0891), (0x08e2, 0x08e2), (0x115f, 0x1160), (0x17b4, 0x17b5),
+    (0x180b, 0x180f), (0x200b, 0x200f), (0x2028, 0x202e), (0x2060, 0x206f), (0x2800, 0x2800), (0x3164, 0x3164),
+    (0xfeff, 0xfeff), (0xffa0, 0xffa0), (0xfff0, 0xfffb), (0x110bd, 0x110bd), (0x110cd, 0x110cd), (0x13430, 0x1343f),
+    (0x1bca0, 0x1bca3), (0x1d173, 0x1d17a), (0xe0000, 0xe0fff),
+];
+
+/// The symbols, category So of Unicode 17. Behind any other character a variation selector is taken out.
+#[rustfmt::skip]
+const SYMBOLS: &[(u32, u32)] = &[
+    (0x00a6, 0x00a6), (0x00a9, 0x00a9), (0x00ae, 0x00ae), (0x00b0, 0x00b0), (0x0482, 0x0482), (0x058d, 0x058e),
+    (0x060e, 0x060f), (0x06de, 0x06de), (0x06e9, 0x06e9), (0x06fd, 0x06fe), (0x07f6, 0x07f6), (0x09fa, 0x09fa),
+    (0x0b70, 0x0b70), (0x0bf3, 0x0bf8), (0x0bfa, 0x0bfa), (0x0c7f, 0x0c7f), (0x0d4f, 0x0d4f), (0x0d79, 0x0d79),
+    (0x0f01, 0x0f03), (0x0f13, 0x0f13), (0x0f15, 0x0f17), (0x0f1a, 0x0f1f), (0x0f34, 0x0f34), (0x0f36, 0x0f36),
+    (0x0f38, 0x0f38), (0x0fbe, 0x0fc5), (0x0fc7, 0x0fcc), (0x0fce, 0x0fcf), (0x0fd5, 0x0fd8), (0x109e, 0x109f),
+    (0x1390, 0x1399), (0x166d, 0x166d), (0x1940, 0x1940), (0x19de, 0x19ff), (0x1b61, 0x1b6a), (0x1b74, 0x1b7c),
+    (0x2100, 0x2101), (0x2103, 0x2106), (0x2108, 0x2109), (0x2114, 0x2114), (0x2116, 0x2117), (0x211e, 0x2123),
+    (0x2125, 0x2125), (0x2127, 0x2127), (0x2129, 0x2129), (0x212e, 0x212e), (0x213a, 0x213b), (0x214a, 0x214a),
+    (0x214c, 0x214d), (0x214f, 0x214f), (0x218a, 0x218b), (0x2195, 0x2199), (0x219c, 0x219f), (0x21a1, 0x21a2),
+    (0x21a4, 0x21a5), (0x21a7, 0x21ad), (0x21af, 0x21cd), (0x21d0, 0x21d1), (0x21d3, 0x21d3), (0x21d5, 0x21f3),
+    (0x2300, 0x2307), (0x230c, 0x231f), (0x2322, 0x2328), (0x232b, 0x237b), (0x237d, 0x239a), (0x23b4, 0x23db),
+    (0x23e2, 0x2429), (0x2440, 0x244a), (0x249c, 0x24e9), (0x2500, 0x25b6), (0x25b8, 0x25c0), (0x25c2, 0x25f7),
+    (0x2600, 0x266e), (0x2670, 0x2767), (0x2794, 0x27bf), (0x2800, 0x28ff), (0x2b00, 0x2b2f), (0x2b45, 0x2b46),
+    (0x2b4d, 0x2b73), (0x2b76, 0x2bff), (0x2ce5, 0x2cea), (0x2e50, 0x2e51), (0x2e80, 0x2e99), (0x2e9b, 0x2ef3),
+    (0x2f00, 0x2fd5), (0x2ff0, 0x2fff), (0x3004, 0x3004), (0x3012, 0x3013), (0x3020, 0x3020), (0x3036, 0x3037),
+    (0x303e, 0x303f), (0x3190, 0x3191), (0x3196, 0x319f), (0x31c0, 0x31e5), (0x31ef, 0x31ef), (0x3200, 0x321e),
+    (0x322a, 0x3247), (0x3250, 0x3250), (0x3260, 0x327f), (0x328a, 0x32b0), (0x32c0, 0x33ff), (0x4dc0, 0x4dff),
+    (0xa490, 0xa4c6), (0xa828, 0xa82b), (0xa836, 0xa837), (0xa839, 0xa839), (0xaa77, 0xaa79), (0xfbc3, 0xfbd2),
+    (0xfd40, 0xfd4f), (0xfd90, 0xfd91), (0xfdc8, 0xfdcf), (0xfdfd, 0xfdff), (0xffe4, 0xffe4), (0xffe8, 0xffe8),
+    (0xffed, 0xffee), (0xfffc, 0xfffd), (0x10137, 0x1013f), (0x10179, 0x10189), (0x1018c, 0x1018e),
+    (0x10190, 0x1019c), (0x101a0, 0x101a0), (0x101d0, 0x101fc), (0x10877, 0x10878), (0x10ac8, 0x10ac8),
+    (0x10ed1, 0x10ed8), (0x1173f, 0x1173f), (0x11fd5, 0x11fdc), (0x11fe1, 0x11ff1), (0x16b3c, 0x16b3f),
+    (0x16b45, 0x16b45), (0x1bc9c, 0x1bc9c), (0x1cc00, 0x1ccef), (0x1ccfa, 0x1ccfc), (0x1cd00, 0x1ceb3),
+    (0x1ceba, 0x1ced0), (0x1cee0, 0x1ceef), (0x1cf50, 0x1cfc3), (0x1d000, 0x1d0f5), (0x1d100, 0x1d126),
+    (0x1d129, 0x1d164), (0x1d16a, 0x1d16c), (0x1d183, 0x1d184), (0x1d18c, 0x1d1a9), (0x1d1ae, 0x1d1ea),
+    (0x1d200, 0x1d241), (0x1d245, 0x1d245), (0x1d300, 0x1d356), (0x1d800, 0x1d9ff), (0x1da37, 0x1da3a),
+    (0x1da6d, 0x1da74), (0x1da76, 0x1da83), (0x1da85, 0x1da86), (0x1e14f, 0x1e14f), (0x1ecac, 0x1ecac),
+    (0x1ed2e, 0x1ed2e), (0x1f000, 0x1f02b), (0x1f030, 0x1f093), (0x1f0a0, 0x1f0ae), (0x1f0b1, 0x1f0bf),
+    (0x1f0c1, 0x1f0cf), (0x1f0d1, 0x1f0f5), (0x1f10d, 0x1f1ad), (0x1f1e6, 0x1f202), (0x1f210, 0x1f23b),
+    (0x1f240, 0x1f248), (0x1f250, 0x1f251), (0x1f260, 0x1f265), (0x1f300, 0x1f3fa), (0x1f400, 0x1f6d8),
+    (0x1f6dc, 0x1f6ec), (0x1f6f0, 0x1f6fc), (0x1f700, 0x1f7d9), (0x1f7e0, 0x1f7eb), (0x1f7f0, 0x1f7f0),
+    (0x1f800, 0x1f80b), (0x1f810, 0x1f847), (0x1f850, 0x1f859), (0x1f860, 0x1f887), (0x1f890, 0x1f8ad),
+    (0x1f8b0, 0x1f8bb), (0x1f8c0, 0x1f8c1), (0x1f900, 0x1fa57), (0x1fa60, 0x1fa6d), (0x1fa70, 0x1fa7c),
+    (0x1fa80, 0x1fa8a), (0x1fa8e, 0x1fac6), (0x1fac8, 0x1fac8), (0x1facd, 0x1fadc), (0x1fadf, 0x1faea),
+    (0x1faef, 0x1faf8), (0x1fb00, 0x1fb92), (0x1fb94, 0x1fbef), (0x1fbfa, 0x1fbfa),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::{SYMBOLS, UNSEEN, is_in, is_shown_as_sent};
+
+    #[test]
+    fn the_ranges_are_in_order() {
+        for ranges in [UNSEEN, SYMBOLS] {
+            assert!(ranges.iter().all(|(first, last)| first <= last));
+            assert!(ranges.windows(2).all(|pair| pair[0].1 < pair[1].0));
+        }
+        assert!(('\0'..=char::MAX).filter(|c| c.is_control()).all(|c| is_in(UNSEEN, c)));
+        assert!(('\0'..=char::MAX).filter(|c| c.is_alphanumeric()).all(|c| !is_in(SYMBOLS, c) || !c.is_ascii()));
+    }
+
+    #[test]
+    fn a_line_is_shown_as_sent_or_refused() {
+        for line in
+            ["a b", "api-prod \u{b7} /srv/api", "\u{2601}\u{fe0f}", "\u{2601}\u{fe0f} x", "e\u{301}", "\u{6570}"]
+        {
+            assert!(is_shown_as_sent(line), "{line:?}");
+        }
+        for line in [
+            "",
+            " ",
+            " a",
+            "a ",
+            "a\n",
+            "a\tb",
+            "\u{200b}a",
+            "a\u{ad}b",
+            "a\u{202e}b",
+            "a\u{2028}b",
+            "a\u{3164}b",
+            "a\u{2800}",
+            "a\u{e0041}",
+            "a\u{e0100}",
+            "\u{feff}a",
+            "\u{fe0f}a",
+            "1\u{fe0f}",
+            "\u{2601}\u{fe0f}\u{fe0f}",
+        ] {
+            assert!(!is_shown_as_sent(line), "{line:?}");
+        }
+    }
+}

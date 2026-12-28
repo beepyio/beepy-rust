@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
+use crate::{Ask, AskChange, AskDetails};
+
 /// A type that can be read from the JSON of the API.
 pub(crate) trait Read: Sized {
     /// What a missing value reads as.
@@ -29,6 +31,20 @@ pub(crate) fn object<T: Read>(body: &[u8]) -> Option<T> {
 /// Reads what can be read of an object, and passes over the fields of another type.
 pub(crate) fn passing_over<T: Read>(value: Value) -> Option<T> {
     T::read(value, &mut false)
+}
+
+/// Reads what can be read of an ask that is a part of something else, and passes over the fields of another type. Details
+/// that are half read could stand for something the ask did not show, so it has none then, and its yes is for nothing.
+pub(crate) fn ask_inside(value: Value) -> Option<Ask> {
+    let is_wrong = is_wrong::<AskDetails>(value.get("details")) || is_wrong::<AskChange>(value.get("changed"));
+    let ask: Ask = passing_over(value)?;
+    Some(if is_wrong { Ask { details: None, ..ask } } else { ask })
+}
+
+fn is_wrong<T: Read>(value: Option<&Value>) -> bool {
+    let mut wrong = false;
+    let is_missing = value.is_none_or(Value::is_null);
+    !is_missing && (value.cloned().and_then(|value| T::read(value, &mut wrong)).is_none() || wrong)
 }
 
 /// The fields of an object, taken out one by one.

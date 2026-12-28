@@ -14,6 +14,7 @@
 //! A failed call returns an [`Error`]:
 //!
 //! - [`Error::Api`]: the API answered with an error. Its `code` says which.
+//! - [`Error::Details`]: an ask does not show the details that were sent, and was canceled.
 //! - [`Error::Network`]: there was no HTTP answer.
 //! - [`Error::Config`]: an option or an argument is wrong; nothing was sent.
 //! - [`Error::Webhook`]: the check of a webhook event failed.
@@ -23,6 +24,7 @@
 //! The SDK writes no log. [`BeepyBuilder::on_retry`] is the way to see a retry.
 
 mod client;
+mod details;
 mod error;
 mod http;
 #[cfg(beepy_kit)]
@@ -41,15 +43,15 @@ mod wait;
 mod webhook;
 
 pub use client::{Beepy, BeepyBuilder};
-pub use error::{ApiError, ConfigError, Error, NetworkError, WebhookError};
+pub use error::{ApiError, ConfigError, DetailsError, Error, NetworkError, WebhookError};
 pub use lists::{AskStatus, BodyType, ChannelType, KeyMode, PostStatus, Priority, RunResult, RunStatus, Tone, WaitEnd};
 pub use models::{
-    AnswerValue, Ask, AskAnswer, AskEscalation, AskOption, AskQuestion, BodySummary, Channel, FieldError, IgnoredTag,
-    KeyApp, KeyChannel, KeyInfo, KeyMaker, KeyReachedChannel, KeyWorkspace, Page, Pause, PersonName, Post, PostLink,
-    PostWriteResult, Problem, RawResponse, Run, Sender, UsageLine, WaitResult,
+    AnswerValue, Ask, AskAnswer, AskChange, AskDetails, AskEscalation, AskOption, AskQuestion, BodySummary, Channel,
+    FieldError, IgnoredTag, KeyApp, KeyChannel, KeyInfo, KeyMaker, KeyReachedChannel, KeyWorkspace, Page, Pause,
+    PersonName, Post, PostLink, PostWriteResult, Problem, RawResponse, Run, Sender, UsageLine, WaitResult,
 };
 pub use params::{
-    AskCreate, AskListParams, ChannelListParams, PostCreate, PostLinkInput, PostListParams, RawRequest, RunEnd,
-    RunStart, RunUpdate, TestOutcome, WaitOptions,
+    AskCreate, AskDetailsInput, AskListParams, ChannelListParams, PostCreate, PostLinkInput, PostListParams,
+    RawRequest, RunEnd, RunStart, RunUpdate, TestOutcome, WaitOptions,
 };
 pub use webhook::{Webhook, WebhookEvent, WebhookHeaders};

@@ -239,6 +239,10 @@ pub struct Ask {
     pub title: String,
     /// The text under the title.
     pub text: Option<String>,
+    /// What a yes starts. `None` when no details were sent.
+    pub details: Option<AskDetails>,
+    /// Set when a newer ask has taken its place.
+    pub changed: Option<AskChange>,
     /// What it asks.
     pub questions: Vec<AskQuestion>,
     /// Your own ID, as you sent it.
@@ -280,9 +284,9 @@ pub struct Ask {
 }
 
 readable!(Ask {
-    id, post_id, channel_id, connection_id, dry_run, kind, title, text, questions, ref_ = "ref", metadata, tags, tone,
-    ignored_tags, callback_endpoint_id, status, expires_at, answer, cancelled_at, cancelled_by, escalation, created_at,
-    retry_after_s,
+    id, post_id, channel_id, connection_id, dry_run, kind, title, text, details, changed, questions, ref_ = "ref",
+    metadata, tags, tone, ignored_tags, callback_endpoint_id, status, expires_at, answer, cancelled_at,
+    cancelled_by, escalation, created_at, retry_after_s,
 } extra replayed);
 
 impl Ask {
@@ -305,6 +309,26 @@ impl Ask {
                 .as_ref()
                 .and_then(|answer| answer.answers.get(question)?.options.as_deref())
                 .is_some_and(|chosen| matches!(chosen, [only] if only == option))
+    }
+
+    /// Whether the ask is approved, as [`Ask::approved`] says, and showed exactly what is about to start: the same
+    /// `runs` and the same `where_` as in its `details`, letter for letter. `None` means no place.
+    ///
+    /// Call it right before you start, with what you start then and not with what the ask holds. Every doubt is false:
+    /// an ask without `details`, one more space, a place that only one side names, an ask that a newer one has replaced.
+    /// It does not know whether a yes was used before: start once for each yes.
+    #[must_use]
+    pub fn approved_for(&self, runs: &str, where_: Option<&str>) -> bool {
+        self.approved_for_with(runs, where_, "confirm", "approve")
+    }
+
+    /// As [`Ask::approved_for`], with a question and an option of your own.
+    #[must_use]
+    pub fn approved_for_with(&self, runs: &str, where_: Option<&str>, question: &str, option: &str) -> bool {
+        self.approved_with(question, option)
+            && self.changed.is_none()
+            && !runs.is_empty()
+            && self.details.as_ref().is_some_and(|shown| shown.runs == runs && shown.where_.as_deref() == where_)
     }
 }
 
@@ -491,6 +515,51 @@ pub struct PersonName {
 
 readable!(PersonName { user_id, first_name, last_name });
 
+/// What an ask shows of the thing that a yes starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct AskDetails {
+    /// The command, commit, query or payment, letter for letter.
+    pub runs: String,
+    /// What `runs` is, such as `command`.
+    pub runs_kind: Option<String>,
+    /// A line that explains it.
+    pub about: Option<String>,
+    /// The place it runs in.
+    #[serde(rename = "where")]
+    pub where_: Option<String>,
+    /// What it changes.
+    pub changes: Option<String>,
+    /// What was checked before.
+    pub checks: Option<String>,
+    /// It cannot be undone.
+    pub permanent: bool,
+    /// The sender promised to start only this, once.
+    pub tied: bool,
+    /// How many secrets stand as `…` in `runs`.
+    pub hidden_parts: i64,
+    /// The ID of the older ask that this one replaces.
+    pub replaces: Option<String>,
+}
+
+readable!(AskDetails {
+    runs, runs_kind, about, where_ = "where", changes, checks, permanent, tied, hidden_parts, replaces,
+});
+
+/// Says that a newer ask has taken the place of an ask.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct AskChange {
+    /// When.
+    pub at: String,
+    /// What the newer ask runs.
+    pub now: Option<String>,
+    /// The ID of the newer ask.
+    pub ask_id: String,
+}
+
+readable!(AskChange { at, now, ask_id });
+
 /// How a wait for an answer ended.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
@@ -517,6 +586,18 @@ impl WaitResult {
     #[must_use]
     pub fn approved_with(&self, question: &str, option: &str) -> bool {
         self.end == WaitEnd::Answered && self.ask.approved_with(question, option)
+    }
+
+    /// Whether the wait ended with a yes to exactly what is about to start, as [`Ask::approved_for`] says.
+    #[must_use]
+    pub fn approved_for(&self, runs: &str, where_: Option<&str>) -> bool {
+        self.approved_for_with(runs, where_, "confirm", "approve")
+    }
+
+    /// As [`WaitResult::approved_for`], with a question and an option of your own.
+    #[must_use]
+    pub fn approved_for_with(&self, runs: &str, where_: Option<&str>, question: &str, option: &str) -> bool {
+        self.end == WaitEnd::Answered && self.ask.approved_for_with(runs, where_, question, option)
     }
 }
 
@@ -787,6 +868,14 @@ pub struct Problem {
     pub scope: Option<String>,
     /// The ask as it is now, when it could not be canceled.
     pub ask: Option<Ask>,
+    /// With `upgrade_required`: the platform of the app that is too old.
+    pub platform: Option<String>,
+    /// The oldest version of the app that still works.
+    pub min_version: Option<String>,
+    /// The newest version of the app.
+    pub latest_version: Option<String>,
+    /// Where to get it.
+    pub store_url: Option<String>,
     /// Fields the API sent that this release does not know.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -794,7 +883,7 @@ pub struct Problem {
 
 readable!(Problem {
     type_ = "type", title, status, detail, code, request_id, errors, limit_key, limit, used, resets_at, retry_after_s,
-    surface, scope, ask,
+    surface, scope, ask, platform, min_version, latest_version, store_url,
 } extra);
 
 /// What is wrong with one field of a request.

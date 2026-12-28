@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::client::{Core, header_text};
 use crate::error::{REDIRECT, TIMEOUT};
 use crate::read::{self, Read};
-use crate::{ApiError, Ask, Error, NetworkError, Problem, RawResponse};
+use crate::{ApiError, Ask, DetailsError, Error, NetworkError, Problem, RawResponse};
 
 /// The largest answer that is read. No answer of the API comes near it, and a larger one could fill the memory.
 const LARGEST_BODY: usize = 32 * 1024 * 1024;
@@ -40,11 +40,13 @@ pub(crate) struct Call {
     timeout: Option<Duration>,
     /// Never tried again.
     pub(crate) once: bool,
+    /// Made by the SDK inside a call of the caller: it has the default tries, and `on_retry` does not hear of them.
+    pub(crate) is_own: bool,
 }
 
 impl Call {
     pub(crate) fn new(method: Method, path: impl Into<String>) -> Self {
-        Self { method, path: path.into(), body: None, idempotency_key: None, timeout: None, once: false }
+        Self { method, path: path.into(), body: None, idempotency_key: None, timeout: None, once: false, is_own: false }
     }
 
     /// Adds what a filter names to the query. The fields that are not set are not sent.
@@ -169,6 +171,16 @@ impl Answer {
         Ok(RawResponse { status: self.status.into(), headers, json })
     }
 
+    /// The error for an ask that does not show the details that were sent.
+    pub(crate) fn details_not_shown(&self, ask: Ask) -> Error {
+        Error::Details(DetailsError {
+            status: self.status.into(),
+            code: "details_not_shown".to_owned(),
+            request_id: self.request_id(),
+            ask: Box::new(ask),
+        })
+    }
+
     /// The error for a 2xx that is not what the call returns.
     pub(crate) fn unusable(&self) -> Error {
         self.error(None)
@@ -183,13 +195,17 @@ impl Answer {
         self.headers.get(name)?.to_str().ok()
     }
 
+    fn request_id(&self) -> Option<String> {
+        self.header("x-request-id").filter(|id| !id.is_empty()).map(str::to_owned)
+    }
+
     fn error(&self, problem: Option<Box<Problem>>) -> Error {
-        let request_id = self.header("x-request-id").filter(|id| !id.is_empty()).map(str::to_owned);
         let in_problem = problem.as_deref();
         Error::Api(ApiError {
             status: self.status.into(),
             code: in_problem.map_or_else(|| format!("http_{}", self.status), |p| p.code.clone()),
-            request_id: request_id
+            request_id: self
+                .request_id()
                 .or_else(|| in_problem.map(|p| p.request_id.clone()).filter(|request_id| !request_id.is_empty())),
             retry_after_s: self
                 .retry_after_s()
@@ -303,7 +319,8 @@ fn problem_in(body: &[u8]) -> Option<Box<Problem>> {
     if value.get("code")?.as_str()?.is_empty() || !value.get("title")?.is_string() {
         return None;
     }
-    read::passing_over(value).map(Box::new)
+    let ask = value.get("ask").cloned().and_then(read::ask_inside);
+    read::passing_over(value).map(|problem| Box::new(Problem { ask, ..problem }))
 }
 
 /// Reads digits and nothing else. A number too large is still a number.

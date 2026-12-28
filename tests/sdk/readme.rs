@@ -14,9 +14,10 @@ use crate::webhook::{EVENT, secret, signed};
 
 const README: &str = include_str!("../../README.md");
 const THIS_FILE: &str = include_str!("readme.rs");
-const EXAMPLES: [&str; 5] = [
+const EXAMPLES: [&str; 6] = [
     include_str!("../../examples/send.rs"),
     include_str!("../../examples/ask.rs"),
+    include_str!("../../examples/details.rs"),
     include_str!("../../examples/run.rs"),
     include_str!("../../examples/webhook.rs"),
     include_str!("../../examples/testing.rs"),
@@ -25,7 +26,7 @@ const EXAMPLES: [&str; 5] = [
 #[rustfmt::skip]
 #[allow(unused_variables, unused_imports)] // the tests of the reader need `Error`
 async fn the_whole_readme(secret: String, raw_body: Vec<u8>, id: String, timestamp: String, signature: String) -> Result<(), Box<dyn Error>> {
-    use beepy::{AskCreate, AskOption, AskQuestion, Beepy, Error, PostCreate, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions, Webhook, WebhookHeaders};
+    use beepy::{AskCreate, AskDetailsInput, AskOption, AskQuestion, Beepy, Error, PostCreate, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions, Webhook, WebhookHeaders};
     use std::time::Duration;
 
     let beepy = Beepy::from_env()?;
@@ -39,6 +40,21 @@ async fn the_whole_readme(secret: String, raw_body: Vec<u8>, id: String, timesta
         .expires_in(600);
     let result = beepy.asks().create_and_wait(ask, WaitOptions::new().timeout(Duration::from_secs(600))).await?;
     if result.approved() { /* deploy */ }
+
+    let (command, place) = ("./deploy.sh --env production", "api-prod · /srv/api");
+    let question = AskQuestion::new("confirm")
+        .option(AskOption::new("approve", "Approve").recommended(true))
+        .option(AskOption::new("deny", "Deny"));
+    let details = AskDetailsInput::new(command)
+        .runs_kind("command")
+        .where_(place)
+        .changes("2 tables")
+        .tied(true)
+        .hidden_parts(0);
+    let ask = AskCreate::new("Deploy to production?", vec![question]).kind("deploy").expires_in(600).details(details);
+
+    let result = beepy.asks().create_and_wait(ask, WaitOptions::new()).await?;
+    if result.approved_for(command, Some(place)) { /* start exactly this command, once */ }
 
     let run = beepy.runs().start(RunStart::new("backup:2026-12-22", "Nightly backup").step_count(3)).await?;
     beepy.runs().update(&run.id, RunUpdate::new().step_index(2).step_label("Upload")).await?;
@@ -68,7 +84,7 @@ fn trimmed(source: &str) -> String {
 #[test]
 fn the_code_of_the_readme_is_the_code_that_runs() {
     let blocks = blocks();
-    assert_eq!(blocks.len(), 7);
+    assert_eq!(blocks.len(), 8);
     assert_eq!(README.matches("```").count(), 2 * (blocks.len() + 1)); // and how to install it
     let examples = EXAMPLES.map(trimmed);
     let [.., with_tests] = &examples; // its own tests run it
@@ -112,6 +128,16 @@ fn ask(title: &str, chosen: &str) -> [String; 2] {
     [created(&pending), ok(&answered)]
 }
 
+fn ask_with_details(runs: &str) -> [String; 2] {
+    let details = format!(
+        r#""details":{{"runs":"{runs}","runs_kind":"command","where":"api-prod · /srv/api","changes":"2 tables","permanent":false,"tied":true,"hidden_parts":0}}"#
+    );
+    ask("Deploy to production?", "approve").map(|answer| {
+        let (_, body) = answer.split_once("\r\n\r\n").unwrap();
+        ok(&body.replacen('{', &format!("{{{details},"), 1))
+    })
+}
+
 fn run() -> [String; 3] {
     let run = r#"{"id":"run-1","status":"running"}"#;
     [created(run), answer("202 Accepted", "", ""), ok(r#"{"id":"run-1","status":"succeeded"}"#)]
@@ -134,12 +160,20 @@ fn expected(requests: &[(&str, &str)]) -> Vec<(String, String)> {
     requests.iter().map(|&(line, body)| (line.to_owned(), body.to_owned())).collect()
 }
 
+const COMMAND: &str = "./deploy.sh --env production";
 const POST: (&str, &str) = ("POST /v1/posts", r#"{"title":"Deploy finished","text":"api v2.4.1 is live"}"#);
 const POST_AGAIN: (&str, &str) = ("POST /v1/posts", r#"{"title":"Deploy finished"}"#);
 const ASK: [(&str, &str); 2] = [
     (
         "POST /v1/asks",
         r#"{"title":"Ship v2.4.1 to production?","questions":[{"key":"confirm","options":[{"key":"approve","label":"Approve","recommended":true},{"key":"deny","label":"Deny"}]}],"kind":"deploy","expires_in":600}"#,
+    ),
+    ("GET /v1/asks/ask-1/wait", ""),
+];
+const DETAILS: [(&str, &str); 2] = [
+    (
+        "POST /v1/asks",
+        r#"{"title":"Deploy to production?","questions":[{"key":"confirm","options":[{"key":"approve","label":"Approve","recommended":true},{"key":"deny","label":"Deny"}]}],"kind":"deploy","details":{"runs":"./deploy.sh --env production","runs_kind":"command","where":"api-prod · /srv/api","changes":"2 tables","tied":true,"hidden_parts":0},"expires_in":600}"#,
     ),
     ("GET /v1/asks/ask-1/wait", ""),
 ];
@@ -155,16 +189,18 @@ fn now() -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_whole_readme_runs_as_one_program() {
-    let server =
-        Server::in_turn(&[&post()[..], &ask("Ship v2.4.1 to production?", "approve"), &run(), &refused()].concat())
-            .await;
+    let server = Server::in_turn(
+        &[&post()[..], &ask("Ship v2.4.1 to production?", "approve"), &ask_with_details(COMMAND), &run(), &refused()]
+            .concat(),
+    )
+    .await;
     let variables = [("BEEPY_API_KEY", KEY), ("BEEPY_API_URL", &server.url())];
     if is_child_with("readme::the_whole_readme_runs_as_one_program", &variables) {
         let headers = signed(&now(), EVENT);
         the_whole_readme(secret(), EVENT.to_vec(), headers.id, headers.timestamp, headers.signature).await.unwrap();
         return;
     }
-    assert_eq!(requests(&server), expected(&[&[POST][..], &ASK, &RUN, &[POST_AGAIN]].concat()));
+    assert_eq!(requests(&server), expected(&[&[POST][..], &ASK, &DETAILS, &RUN, &[POST_AGAIN]].concat()));
 }
 
 /// Runs an example with these answers of the API, and returns what it printed.
@@ -202,6 +238,18 @@ async fn the_example_ask_runs() {
     let (is_fine, out, err) = printed(&server, "ask", &[], b"").await;
     assert!(is_fine && out == "answered\n", "{out}{err}");
     assert_eq!(requests(&server), expected(&ASK));
+}
+
+#[tokio::test]
+async fn the_example_details_runs() {
+    let server = Server::in_turn(&ask_with_details(COMMAND)).await;
+    let (is_fine, out, err) = printed(&server, "details", &[], b"").await;
+    assert!(is_fine && out == "true\n", "{out}{err}");
+    assert_eq!(requests(&server), expected(&DETAILS));
+
+    let server = Server::in_turn(&ask_with_details("./deploy.sh")).await;
+    let (is_fine, out, err) = printed(&server, "details", &[], b"").await;
+    assert!(!is_fine && out.is_empty() && err.contains("details_not_shown"), "{out}{err}");
 }
 
 #[cfg(feature = "testing")]

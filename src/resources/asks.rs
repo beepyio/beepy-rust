@@ -2,13 +2,18 @@
 // Copyright (c) 2026 Joystery Ltd
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use reqwest::Method;
 
 use crate::client::Core;
+use crate::details;
 use crate::http::Call;
 use crate::wait::{WAIT_CALL_TIMEOUT, ask_path, ended, wait_limit};
 use crate::{Ask, AskCreate, AskListParams, AskQuestion, AskStatus, Error, Page, WaitOptions, WaitResult};
+
+/// The time limit of the cancel of an ask with other details, all its tries together.
+const TAKE_BACK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Sends asks and reads their answers. [`Beepy::asks`](crate::Beepy::asks) gives it.
 #[derive(Debug, Clone)]
@@ -19,10 +24,17 @@ pub struct Asks {
 impl Asks {
     /// Sends an ask and returns at once, without waiting for the answer.
     ///
+    /// With `details`, the ask must show exactly what was sent; else the SDK cancels it, which takes 10 seconds at most.
+    /// Do not drop the future before: the ask would stay open.
+    ///
     /// # Errors
-    /// [`Error::Config`] for an idempotency key that a header cannot carry, [`Error::Api`], also when another ask comes
-    /// back than the one that was sent, or [`Error::Network`].
+    /// [`Error::Config`] for an idempotency key that a header cannot carry or a line of the details that the API would
+    /// change, [`Error::Api`], also when another ask comes back than the one that was sent, [`Error::Details`] when it
+    /// does not show the details that were sent, or [`Error::Network`].
     pub async fn create(&self, ask: AskCreate) -> Result<Ask, Error> {
+        if let Some(details) = &ask.details {
+            details::check(details)?;
+        }
         let call = Call::new(Method::POST, "/v1/asks").json(&ask)?.idempotent(ask.idempotency_key.as_deref())?;
         let answer = self.core.send(call).await?;
         let replayed = answer.is_replayed(ask.idempotency_key.as_deref());
@@ -30,7 +42,34 @@ impl Asks {
         if !is_same_ask(&ask, &created) {
             return Err(answer.unusable());
         }
-        Ok(Ask { replayed, ..created })
+        let created = Ask { replayed, ..created };
+        match &ask.details {
+            Some(sent) if !created.details.as_ref().is_some_and(|shown| details::is_shown(shown, sent)) => {
+                Err(answer.details_not_shown(self.take_back(created).await))
+            }
+            _ => Ok(created),
+        }
+    }
+
+    /// Cancels a pending ask that nobody may say yes to, and returns it as it is then. It makes its tries whatever the
+    /// client is set to.
+    async fn take_back(&self, ask: Ask) -> Ask {
+        let (AskStatus::Pending, Ok(path)) = (&ask.status, ask_path(&ask.id, "")) else {
+            return ask;
+        };
+        let mut call = Call::new(Method::DELETE, path);
+        call.is_own = true;
+        let ended = match tokio::time::timeout(TAKE_BACK_TIMEOUT, self.core.send(call)).await {
+            Ok(Ok(answer)) => answer.ask(&ask.id).ok(),
+            Ok(Err(Error::Api(error))) => error.problem.and_then(|problem| problem.ask), // it was too late
+            _ => None,
+        };
+        match ended {
+            Some(ended) if ended.id.eq_ignore_ascii_case(&ask.id) && !ended.status.as_str().is_empty() => {
+                Ask { replayed: ask.replayed, ..ended }
+            }
+            _ => ask,
+        }
     }
 
     /// Reads an ask.

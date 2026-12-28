@@ -163,7 +163,7 @@ fn event_in(id: &str, payload: &[u8]) -> Option<WebhookEvent> {
     };
     let timestamp = fields.remove("timestamp").and_then(read::passing_over).unwrap_or_default();
     let data: Map<String, Value> = fields.remove("data").and_then(read::passing_over).unwrap_or_default();
-    let ask = data.get("ask").cloned().and_then(read::passing_over);
+    let ask = data.get("ask").cloned().and_then(read::ask_inside);
     let run = data.get("run").cloned().and_then(read::passing_over);
     Some(WebhookEvent { id: id.to_owned(), type_, timestamp, data, ask, run })
 }

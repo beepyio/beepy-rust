@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use beepy::testing::{FakeBeepy, signed_event};
 use beepy::{
-    AskCreate, AskOption, AskQuestion, AskStatus, Beepy, Error, PostCreate, PostStatus, RawRequest, RunEnd, RunResult,
-    RunStart, RunStatus, WaitEnd, WaitOptions, WaitResult, Webhook,
+    AskCreate, AskDetailsInput, AskOption, AskQuestion, AskStatus, Beepy, Error, PostCreate, PostStatus, RawRequest,
+    RunEnd, RunResult, RunStart, RunStatus, WaitEnd, WaitOptions, WaitResult, Webhook,
 };
 use serde_json::json;
 
@@ -354,4 +354,20 @@ fn a_signed_event_is_good_now() {
     assert!(matches!(other_secret.verify(&signed.payload, &signed.headers), Err(Error::Webhook(_))));
     assert!(matches!(signed_event("", "x", json!({})), Err(Error::Webhook(e)) if e.reason == "bad_secret"));
     assert!(matches!(signed_event(&secret(), "x", json!(["no", "object"])), Err(Error::Config(_))));
+}
+
+#[tokio::test]
+async fn a_yes_is_for_the_details_that_were_sent() {
+    let fake = FakeBeepy::new();
+    fake.approve();
+    fake.approve();
+    let details = AskDetailsInput::new("./deploy.sh").where_("api-prod").hidden_parts(1).replaces("AN-ID");
+    let beepy = fake.client();
+    let result = beepy.asks().create_and_wait(ask("Deploy?").details(details), WaitOptions::new()).await.unwrap();
+    assert!(result.approved_for("./deploy.sh", Some("api-prod")));
+    assert!(!result.approved_for("./deploy.sh ", Some("api-prod")));
+    let sent = json!({"runs": "./deploy.sh", "where": "api-prod", "hidden_parts": 1, "replaces": "AN-ID"});
+    assert_eq!(fake.sent_asks()[0]["details"], sent);
+    let result = beepy.asks().create_and_wait(ask("Deploy?"), WaitOptions::new()).await.unwrap();
+    assert!(result.approved() && result.ask.details.is_none() && !result.approved_for("./deploy.sh", None));
 }
