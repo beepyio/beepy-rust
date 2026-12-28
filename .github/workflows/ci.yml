@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "29 4 * * 1"
+    - cron: "20 8 * * 1" # each SDK has an hour of its own, so that they do not ask for a Mac at the same time
   workflow_dispatch: # also how a bot's pull request gets its run (start-ci)
   workflow_call: # the Release workflow runs the same checks on the commit it releases
 
@@ -18,8 +18,9 @@ defaults:
 
 concurrency:
   # In a called workflow `github.workflow` is the caller's name, so a release's checks never wait for the push run of the same
-  # commit. The word in front keeps this group apart from the caller's own.
-  group: checks-${{ github.workflow }}-${{ github.ref }}
+  # commit. The word in front keeps this group apart from the caller's own. The event is in it because the weekly run can wait long
+  # for a Mac, and a push must not wait behind it.
+  group: checks-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Never set RUSTFLAGS for a whole job: it would take the place of .cargo/config.toml, which opens the hooks the tests need.
@@ -96,7 +97,9 @@ jobs:
   test:
     name: Test (${{ matrix.os }}, Rust ${{ matrix.rust }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The wait for a Mac can take long, and GitHub does not say whether it counts here. So that job may wait, and the steps, which
+    # begin only on a machine, have limits of their own.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 360 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -108,16 +111,22 @@ jobs:
           - { os: windows-latest, rust: "1.96" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           persist-credentials: false
       - name: Rust
+        timeout-minutes: 5
         env:
           RUST: ${{ matrix.rust }}
         run: |
           rustup toolchain install "$RUST" --profile minimal --no-self-update
           rustup default "$RUST"
-      - run: cargo test --locked
-      - run: cargo test --locked --features testing
+      - name: Tests
+        timeout-minutes: 10
+        run: cargo test --locked
+      - name: Tests, with the feature testing
+        timeout-minutes: 10
+        run: cargo test --locked --features testing
 
   kit:
     name: Kit (Rust ${{ matrix.rust }})
