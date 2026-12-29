@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/beepyio/beepy-rust/compare/v0.1.1...v0.2.0) (2026-12-29)
+
+
+### Features
+
+* show exactly what a yes starts, and check that the yes is for that ([#10](https://github.com/beepyio/beepy-rust/issues/10)) ([3e4e3b4](https://github.com/beepyio/beepy-rust/commit/3e4e3b4ea538e6cfbf712af56f68b054c01fb540))
+
 ## [0.1.1](https://github.com/beepyio/beepy-rust/compare/v0.1.0...v0.1.1) (2026-12-28)
 
 
