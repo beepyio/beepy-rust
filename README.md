@@ -37,7 +37,7 @@ cargo add beepy
 cargo add tokio --features macros,rt-multi-thread
 ```
 
-You need Rust 1.96 or newer and the **Beepy mobile app** on your phone. The SDK is async and runs on Tokio.
+You need Rust 1.96 or newer and the **Beepy mobile app** on your phone ([App Store](https://apps.apple.com/app/beepy/id6846029689) · [Google Play](https://play.google.com/store/apps/details?id=io.beepy.app)). The SDK is async and runs on Tokio.
 
 ## API key
 
@@ -78,7 +78,7 @@ Asks need a paid plan (Pro or higher).
 
 ## Report a run
 
-Report a job's progress, from start to end. Use the run's ID, as here: a key for several channels cannot use the `run_key` in its place.
+Report a job's progress, from start to end. Like asks, runs need a paid plan (Pro or higher). Use the run's ID, as here: a key for several channels cannot use the `run_key` in its place.
 
 ```rust
 let run = beepy.runs().start(RunStart::new("backup:2026-12-22", "Nightly backup").step_count(3)).await?;
