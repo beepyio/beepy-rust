@@ -44,7 +44,7 @@ You need Rust 1.96 or newer and the **Beepy mobile app** on your phone ([App Sto
 Make a key in the [web dashboard](https://app.beepy.io), in the channel's settings under **Credentials**. Keep it in the environment variable `BEEPY_API_KEY`, never in code. To send an ask and wait for its answer, the key needs the permissions `asks:write` and `own:read`.
 
 ```rust
-use beepy::{AskCreate, AskOption, AskQuestion, Beepy, Error, PostCreate, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions, Webhook, WebhookHeaders};
+use beepy::{AskCreate, AskDetailsInput, AskOption, AskQuestion, Beepy, Error, PostCreate, RunEnd, RunResult, RunStart, RunUpdate, WaitOptions, Webhook, WebhookHeaders};
 use std::time::Duration;
 
 let beepy = Beepy::from_env()?;
@@ -75,6 +75,35 @@ if result.approved() { /* deploy */ }
 Asks need a paid plan (Pro or higher).
 
 `approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `answered_as` and `source` in `result.ask.answer` when they must not. An idempotency key of your own belongs to one ask: a used one returns the old ask with its old answer.
+
+### Show exactly what a yes starts
+
+With `details` the ask shows what will run, letter for letter, and where. `approved_for` is true only for a yes to exactly that:
+
+```rust
+let (command, place) = ("./deploy.sh --env production", "api-prod · /srv/api");
+let question = AskQuestion::new("confirm")
+    .option(AskOption::new("approve", "Approve").recommended(true))
+    .option(AskOption::new("deny", "Deny"));
+let details = AskDetailsInput::new(command)
+    .runs_kind("command")
+    .where_(place)
+    .changes("2 tables")
+    .tied(true)
+    .hidden_parts(0);
+let ask = AskCreate::new("Deploy to production?", vec![question]).kind("deploy").expires_in(600).details(details);
+
+let result = beepy.asks().create_and_wait(ask, WaitOptions::new()).await?;
+if result.approved_for(command, Some(place)) { /* start exactly this command, once */ }
+```
+
+- **Compare with what you are about to start**, right before you start it, not with what the ask holds. When the command has changed since, ask again, with the ID of the old ask in `.replaces(…)`. The old ask then has `changed`, and `approved_for` is false for it.
+- **Every doubt is a no:** an ask without `details`, one more space, a `where_` that only one side names. `None` means no place.
+- **`.tied(true)` is your promise** that you start only what `runs` and `where_` show, once. Beepy cannot check it, and the SDK does not know whether a yes was used before.
+- **Hide secrets yourself:** put `…` in the place of each and count them in `hidden_parts`, then compare with that same text. Never hide what a shell acts on. Beepy refuses the keys it recognizes, but no filter finds every secret.
+- `text` cannot be sent with `details`: Beepy writes it, for apps that do not show the details yet.
+
+When Beepy does not show exactly the `details` you sent, for example an API that does not know them yet, `create` and `create_and_wait` cancel the ask and return a `beepy::Error::Details` (code `details_not_shown`). Its `ask` is the ask after the cancel; if that is still pending, the cancel failed and the ask may be open in Beepy.
 
 ## Report a run
 
@@ -113,7 +142,7 @@ match beepy.posts().create(PostCreate::new("Deploy finished")).await {
 Test your code with no network, no API key and no real wait. Give it `fake.client()` and say what the person answers. This example is a file in `tests/`, with the first `use` line of this page on top: only tests have `beepy::testing`.
 
 ```rust
-use beepy::testing::FakeBeepy;  // beepy = { version = "0.1", features = ["testing"] } in [dev-dependencies]
+use beepy::testing::FakeBeepy;  // beepy = { version = "0.2", features = ["testing"] } in [dev-dependencies]
 
 pub async fn deploy(beepy: &Beepy, version: &str) -> Result<bool, Error> {
     let question = AskQuestion::new("confirm")

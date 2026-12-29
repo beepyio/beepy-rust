@@ -15,9 +15,11 @@ field Ask.answer: Option<AskAnswer>
 field Ask.callback_endpoint_id: Option<String>
 field Ask.cancelled_at: Option<String>
 field Ask.cancelled_by: Option<String>
+field Ask.changed: Option<AskChange>
 field Ask.channel_id: Option<String>
 field Ask.connection_id: Option<String>
 field Ask.created_at: String
+field Ask.details: Option<AskDetails>
 field Ask.dry_run: Option<bool>
 field Ask.escalation: Option<AskEscalation>
 field Ask.expires_at: String
@@ -37,6 +39,8 @@ field Ask.text: Option<String>
 field Ask.title: String
 field Ask.tone: Tone
 fn Ask::approved(&self) -> bool
+fn Ask::approved_for(&self, runs: &str, where_: Option<&str>) -> bool
+fn Ask::approved_for_with(&self, runs: &str, where_: Option<&str>, question: &str, option: &str) -> bool
 fn Ask::approved_with(&self, question: &str, option: &str) -> bool
 #[non_exhaustive] struct AskAnswer: Clone + Debug + Eq + PartialEq + Serialize
 field AskAnswer.answered_as: Option<String>
@@ -44,11 +48,16 @@ field AskAnswer.answered_at: String
 field AskAnswer.answered_by: Option<PersonName>
 field AskAnswer.answers: BTreeMap<String, AnswerValue>
 field AskAnswer.source: Option<String>
+#[non_exhaustive] struct AskChange: Clone + Debug + Eq + PartialEq + Serialize
+field AskChange.ask_id: String
+field AskChange.at: String
+field AskChange.now: Option<String>
 #[non_exhaustive] struct AskCreate: Clone + Debug + PartialEq + Serialize
 field AskCreate.body: Option<Value>
 field AskCreate.body_type: Option<BodyType>
 field AskCreate.callback_endpoint_id: Option<String>
 field AskCreate.channel_id: Option<String>
+field AskCreate.details: Option<AskDetailsInput>
 field AskCreate.event: Option<String>
 field AskCreate.expires_in: Option<i64>
 field AskCreate.kind: Option<String>
@@ -67,6 +76,7 @@ fn AskCreate::body(self, body: impl Into<Value>) -> Self
 fn AskCreate::body_type(self, body_type: BodyType) -> Self
 fn AskCreate::callback_endpoint_id(self, callback_endpoint_id: impl Into<String>) -> Self
 fn AskCreate::channel_id(self, channel_id: impl Into<String>) -> Self
+fn AskCreate::details(self, details: AskDetailsInput) -> Self
 fn AskCreate::event(self, event: impl Into<String>) -> Self
 fn AskCreate::expires_in(self, expires_in: i64) -> Self
 fn AskCreate::idempotency_key(self, key: impl Into<String>) -> Self
@@ -81,6 +91,38 @@ fn AskCreate::test_outcome(self, test_outcome: TestOutcome) -> Self
 fn AskCreate::text(self, text: impl Into<String>) -> Self
 fn AskCreate::tone(self, tone: Tone) -> Self
 fn AskCreate::url(self, url: impl Into<String>) -> Self
+#[non_exhaustive] struct AskDetails: Clone + Debug + Eq + PartialEq + Serialize
+field AskDetails.about: Option<String>
+field AskDetails.changes: Option<String>
+field AskDetails.checks: Option<String>
+field AskDetails.hidden_parts: i64
+field AskDetails.permanent: bool
+field AskDetails.replaces: Option<String>
+field AskDetails.runs: String
+field AskDetails.runs_kind: Option<String>
+field AskDetails.tied: bool
+field AskDetails.where_: Option<String>
+#[non_exhaustive] struct AskDetailsInput: Clone + Debug + PartialEq + Serialize
+field AskDetailsInput.about: Option<String>
+field AskDetailsInput.changes: Option<String>
+field AskDetailsInput.checks: Option<String>
+field AskDetailsInput.hidden_parts: Option<i64>
+field AskDetailsInput.permanent: Option<bool>
+field AskDetailsInput.replaces: Option<String>
+field AskDetailsInput.runs: String
+field AskDetailsInput.runs_kind: Option<String>
+field AskDetailsInput.tied: Option<bool>
+field AskDetailsInput.where_: Option<String>
+fn AskDetailsInput::about(self, about: impl Into<String>) -> Self
+fn AskDetailsInput::changes(self, changes: impl Into<String>) -> Self
+fn AskDetailsInput::checks(self, checks: impl Into<String>) -> Self
+fn AskDetailsInput::hidden_parts(self, hidden_parts: i64) -> Self
+fn AskDetailsInput::new(runs: impl Into<String>) -> Self
+fn AskDetailsInput::permanent(self, permanent: bool) -> Self
+fn AskDetailsInput::replaces(self, replaces: impl Into<String>) -> Self
+fn AskDetailsInput::runs_kind(self, runs_kind: impl Into<String>) -> Self
+fn AskDetailsInput::tied(self, tied: bool) -> Self
+fn AskDetailsInput::where_(self, where_: impl Into<String>) -> Self
 #[non_exhaustive] struct AskEscalation: Clone + Debug + Eq + PartialEq + Serialize
 field AskEscalation.escalated_at: Option<String>
 field AskEscalation.stand_in_notified_at: Option<String>
@@ -202,9 +244,15 @@ struct resources::Channels: Clone + Debug
 async fn resources::Channels::get(&self, channel_id: &str) -> Result<Channel, Error>
 async fn resources::Channels::list(&self, params: ChannelListParams) -> Result<Page<Channel>, Error>
 #[non_exhaustive] struct ConfigError: Clone + Debug + Display + Eq + Error + PartialEq
+#[non_exhaustive] struct DetailsError: Clone + Debug + Display + Error + PartialEq
+field DetailsError.ask: Box<Ask>
+field DetailsError.code: String
+field DetailsError.request_id: Option<String>
+field DetailsError.status: i64
 #[non_exhaustive] enum Error: Clone + Debug + Display + Error + PartialEq
 variant Error::Api(ApiError)
 variant Error::Config(ConfigError)
+variant Error::Details(DetailsError)
 variant Error::Network(NetworkError)
 variant Error::Webhook(WebhookError)
 #[non_exhaustive] struct FieldError: Clone + Debug + Eq + PartialEq + Serialize
@@ -423,13 +471,17 @@ field Problem.code: String
 field Problem.detail: Option<String>
 field Problem.errors: Option<Vec<FieldError>>
 field Problem.extra: Map<String, Value>
+field Problem.latest_version: Option<String>
 field Problem.limit: Option<i64>
 field Problem.limit_key: Option<String>
+field Problem.min_version: Option<String>
+field Problem.platform: Option<String>
 field Problem.request_id: String
 field Problem.resets_at: Option<String>
 field Problem.retry_after_s: Option<i64>
 field Problem.scope: Option<String>
 field Problem.status: i64
+field Problem.store_url: Option<String>
 field Problem.surface: Option<String>
 field Problem.title: String
 field Problem.type_: String
@@ -569,6 +621,8 @@ field WaitResult.ask: Ask
 field WaitResult.end: WaitEnd
 field WaitResult.replayed: bool
 fn WaitResult::approved(&self) -> bool
+fn WaitResult::approved_for(&self, runs: &str, where_: Option<&str>) -> bool
+fn WaitResult::approved_for_with(&self, runs: &str, where_: Option<&str>, question: &str, option: &str) -> bool
 fn WaitResult::approved_with(&self, question: &str, option: &str) -> bool
 struct Webhook: Clone + Debug
 fn Webhook::new(secret: &str) -> Result<Self, Error>

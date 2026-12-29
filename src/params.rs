@@ -140,6 +140,9 @@ request! {
         priority: Priority [Priority, Into::into],
         /// What it is about, such as `deploy`.
         kind: String [impl Into<String>, Into::into],
+        /// Exactly what a yes starts; see [`Ask::approved_for`](crate::Ask::approved_for). Beepy writes the `text` of
+        /// such an ask itself.
+        details: AskDetailsInput [AskDetailsInput, Into::into],
         /// How long it can be answered, in seconds.
         expires_in: i64 [i64, Into::into],
         /// Your own ID, returned as it is.
@@ -169,6 +172,38 @@ request! {
     } own {
         #[serde(skip)]
         idempotency_key: String,
+    }
+}
+
+request! {
+    /// What a new ask shows of the thing that a yes starts.
+    ///
+    /// `about`, `where_`, `changes` and `checks` are one line each. An empty one, a space at an end, or a character
+    /// nobody sees is an error, because the API would take it out.
+    AskDetailsInput {
+        /// The command, commit, query or payment, letter for letter. Put `…` in the place of each secret in it, and count
+        /// them in `hidden_parts`.
+        runs: String [impl Into<String>, Into::into],
+    } optional {
+        /// What `runs` is, such as `command`.
+        runs_kind: String [impl Into<String>, Into::into],
+        /// A line that explains it.
+        about: String [impl Into<String>, Into::into],
+        /// The place it runs in.
+        #[serde(rename = "where")]
+        where_: String [impl Into<String>, Into::into],
+        /// What it changes.
+        changes: String [impl Into<String>, Into::into],
+        /// What was checked before.
+        checks: String [impl Into<String>, Into::into],
+        /// It cannot be undone.
+        permanent: bool [bool, Into::into],
+        /// Your promise to start only what `runs` and `where_` show, once. Beepy cannot check it.
+        tied: bool [bool, Into::into],
+        /// How many secrets stand as `…` in `runs`.
+        hidden_parts: i64 [i64, Into::into],
+        /// The ID of the older ask that this one replaces.
+        replaces: String [impl Into<String>, Into::into],
     }
 }
 

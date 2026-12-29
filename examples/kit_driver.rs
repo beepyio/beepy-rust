@@ -14,10 +14,10 @@ use std::time::Duration;
 use beepy::kit::{self, Time};
 use beepy::testing::{FakeBeepy, SentRequest, signed_event};
 use beepy::{
-    AnswerValue, Ask, AskCreate, AskListParams, AskOption, AskQuestion, AskStatus, Beepy, BodyType, Channel,
-    ChannelListParams, ChannelType, Error, KeyInfo, Page, Post, PostCreate, PostLinkInput, PostListParams, PostStatus,
-    PostWriteResult, Priority, RawRequest, RawResponse, Run, RunEnd, RunResult, RunStart, RunUpdate, TestOutcome, Tone,
-    WaitEnd, WaitOptions, WaitResult, Webhook, WebhookEvent, WebhookHeaders,
+    AnswerValue, Ask, AskCreate, AskDetailsInput, AskListParams, AskOption, AskQuestion, AskStatus, Beepy, BodyType,
+    Channel, ChannelListParams, ChannelType, Error, KeyInfo, Page, Post, PostCreate, PostLinkInput, PostListParams,
+    PostStatus, PostWriteResult, Priority, RawRequest, RawResponse, Run, RunEnd, RunResult, RunStart, RunUpdate,
+    TestOutcome, Tone, WaitEnd, WaitOptions, WaitResult, Webhook, WebhookEvent, WebhookHeaders,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -49,6 +49,7 @@ const OPS: &[&str] = &[
     "channels.get",
     "request",
     "approved",
+    "approved_for",
     "webhook.verify",
     "testing.fake",
     "testing.signed_event",
@@ -82,6 +83,7 @@ async fn call(client: &Beepy, op: &str, args: &mut Args, now: Duration) -> Resul
         "channels.get" => client.channels().get(&args.text("channel_id")?).await?.into(),
         "request" => client.request(&args.text("method")?, &args.text("path")?, raw_request(args)?).await?.into(),
         "approved" => approved(args)?.into(),
+        "approved_for" => approved_for(args)?.into(),
         "webhook.verify" => webhook_verify(args, now)?.into(),
         "testing.fake" => Box::pin(play(args)).await?.into(),
         "testing.signed_event" => signed(args)?.into(),
@@ -244,6 +246,7 @@ fn ask_create(args: &mut Args) -> Result<AskCreate, Failure> {
             "text" => ask.text(text(value)?),
             "priority" => ask.priority(Priority::from(text(value)?.as_str())),
             "kind" => ask.kind(text(value)?),
+            "details" => ask.details(ask_details(value)?),
             "expires_in" => ask.expires_in(number(&value)?),
             "ref" => ask.ref_(text(value)?),
             "metadata" => ask.metadata(Args::of(value)?.0),
@@ -263,6 +266,26 @@ fn ask_create(args: &mut Args) -> Result<AskCreate, Failure> {
         ask = ask.idempotency_key(text(key)?);
     }
     Ok(ask)
+}
+
+fn ask_details(details: Value) -> Result<AskDetailsInput, Failure> {
+    let mut fields = Args::of(details)?;
+    let mut details = AskDetailsInput::new(fields.text("runs")?);
+    for (name, value) in fields.0 {
+        details = match name.as_str() {
+            "runs_kind" => details.runs_kind(text(value)?),
+            "about" => details.about(text(value)?),
+            "where" => details.where_(text(value)?),
+            "changes" => details.changes(text(value)?),
+            "checks" => details.checks(text(value)?),
+            "permanent" => details.permanent(yes_or_no(&value)?),
+            "tied" => details.tied(yes_or_no(&value)?),
+            "hidden_parts" => details.hidden_parts(number(&value)?),
+            "replaces" => details.replaces(text(value)?),
+            _ => return unknown(&name),
+        };
+    }
+    Ok(details)
 }
 
 fn ask_list(args: &mut Args) -> Result<AskListParams, Failure> {
@@ -349,21 +372,54 @@ fn raw_request(args: &mut Args) -> Result<RawRequest, Failure> {
     Ok(request)
 }
 
-/// Calls the method of the ask, or of the result of a wait.
-fn approved(args: &mut Args) -> Result<bool, Failure> {
+/// An ask, or the result of a wait.
+enum Answered {
+    Ask(Ask),
+    Result(WaitResult),
+}
+
+fn answered(args: &mut Args) -> Result<Answered, Failure> {
     let read = |ask: &Value| kit::ask(ask.to_string().as_bytes()).ok_or_else(|| fault("the ask cannot be read"));
-    let with = match (args.0.remove("question"), args.0.remove("option")) {
-        (Some(question), Some(option)) => Some((text(question)?, text(option)?)),
-        (None, None) => None,
-        _ => return Err(fault("question and option come together")),
-    };
     if let Some(ask) = args.0.remove("ask") {
-        let ask = read(&ask)?;
-        return Ok(with.map_or_else(|| ask.approved(), |(question, option)| ask.approved_with(&question, &option)));
+        return Ok(Answered::Ask(read(&ask)?));
     }
     let mut result = Args::of(args.take("result")?)?;
-    let result = kit::wait_result(read(&result.take("ask")?)?, WaitEnd::from(result.text("end")?.as_str()));
-    Ok(with.map_or_else(|| result.approved(), |(question, option)| result.approved_with(&question, &option)))
+    let end = WaitEnd::from(result.text("end")?.as_str());
+    Ok(Answered::Result(kit::wait_result(read(&result.take("ask")?)?, end)))
+}
+
+/// The question and the option, when the call names them.
+fn chosen(args: &mut Args) -> Result<Option<(String, String)>, Failure> {
+    match (args.0.remove("question"), args.0.remove("option")) {
+        (Some(question), Some(option)) => Ok(Some((text(question)?, text(option)?))),
+        (None, None) => Ok(None),
+        _ => Err(fault("question and option come together")),
+    }
+}
+
+/// Calls the method of the ask, or of the result of a wait.
+fn approved(args: &mut Args) -> Result<bool, Failure> {
+    Ok(match (answered(args)?, chosen(args)?) {
+        (Answered::Ask(ask), None) => ask.approved(),
+        (Answered::Ask(ask), Some((question, option))) => ask.approved_with(&question, &option),
+        (Answered::Result(result), None) => result.approved(),
+        (Answered::Result(result), Some((question, option))) => result.approved_with(&question, &option),
+    })
+}
+
+/// The same with what is about to start.
+fn approved_for(args: &mut Args) -> Result<bool, Failure> {
+    let runs = args.text("runs")?;
+    let place = args.0.remove("where").map(text).transpose()?;
+    let place = place.as_deref();
+    Ok(match (answered(args)?, chosen(args)?) {
+        (Answered::Ask(ask), None) => ask.approved_for(&runs, place),
+        (Answered::Ask(ask), Some((question, option))) => ask.approved_for_with(&runs, place, &question, &option),
+        (Answered::Result(result), None) => result.approved_for(&runs, place),
+        (Answered::Result(result), Some((question, option))) => {
+            result.approved_for_with(&runs, place, &question, &option)
+        }
+    })
 }
 
 fn question(question: Value) -> Result<AskQuestion, Failure> {
@@ -624,6 +680,13 @@ fn error_object(error: &Error) -> (Value, Vec<String>) {
                 "request_id": e.request_id, "retry_after_s": e.retry_after_s,
             }),
             e.problem.iter().flat_map(|problem| problem.extra.keys().cloned()).collect(),
+        ),
+        Error::Details(e) => (
+            json!({
+                "type": "details", "message": message, "status": e.status, "code": e.code, "request_id": e.request_id,
+                "ask": e.ask,
+            }),
+            e.ask.extra.keys().cloned().collect(),
         ),
         Error::Network(e) => {
             (json!({"type": "network", "message": message, "url": e.url, "reason": e.reason}), Vec::new())

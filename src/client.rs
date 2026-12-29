@@ -16,7 +16,7 @@ use crate::{Error, RawRequest, RawResponse};
 
 const DEFAULT_BASE_URL: &str = "https://api.beepy.io";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
-const DEFAULT_MAX_TRIES: u32 = 3;
+pub(crate) const DEFAULT_MAX_TRIES: u32 = 3;
 /// How long a connection without a call is kept. A server closes one after a while, and a runtime that rests between two
 /// calls does not notice: the next call would lose a try on it.
 const LONGEST_IDLE: Duration = Duration::from_secs(30);

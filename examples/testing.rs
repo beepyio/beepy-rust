@@ -8,7 +8,7 @@
 mod deploys {
     use beepy::{AskCreate, AskOption, AskQuestion, Beepy, Error, WaitOptions};
     #[cfg(test)]
-    use beepy::testing::FakeBeepy;  // beepy = { version = "0.1", features = ["testing"] } in [dev-dependencies]
+    use beepy::testing::FakeBeepy;  // beepy = { version = "0.2", features = ["testing"] } in [dev-dependencies]
 
     pub async fn deploy(beepy: &Beepy, version: &str) -> Result<bool, Error> {
         let question = AskQuestion::new("confirm")

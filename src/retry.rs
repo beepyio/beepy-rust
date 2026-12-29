@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::client::Core;
+use crate::client::{Core, DEFAULT_MAX_TRIES};
 use crate::error::REDIRECT;
 #[cfg(feature = "testing")]
 use crate::http::Network;
@@ -25,20 +25,22 @@ impl Core {
         if let (Network::Fake(script), Ok(request)) = (&self.network, self.request(&call)) {
             script.note(&request);
         }
+        let (max_tries, on_retry) =
+            if call.is_own { (DEFAULT_MAX_TRIES, None) } else { (self.max_tries, self.on_retry.as_ref()) };
         let mut number = 1;
         loop {
             let Failure { error, is_final } = match self.exchange(&call).await {
                 Ok(answer) => return (number, Ok(answer)),
                 Err(failure) => failure,
             };
-            if is_final || call.once || number >= self.max_tries {
+            if is_final || call.once || number >= max_tries {
                 return (number, Err(error));
             }
             let Some(wait) = wait_before(number + 1, &error) else {
                 return (number, Err(error));
             };
             number += 1;
-            if let Some(hear) = &self.on_retry {
+            if let Some(hear) = on_retry {
                 hear(&error, wait, number);
             }
             self.clock.sleep(wait).await;
